@@ -251,6 +251,8 @@ function bindStaticEvents() {
     if (go) { show(go.dataset.go); return; }
     const action = e.target.closest('[data-action]')?.dataset.action;
     if (action === 'logout') { if (state.preview) stopPreview(); else logout(); }
+    if (action === 'bell') { toggleBell(); return; }
+    if (!e.target.closest('#bell-panel')) $('#bell-panel')?.classList.add('hidden');
     if (action === 'open-menu') $('.app').classList.add('menu-open');
     if (action === 'close-menu') $('.app').classList.remove('menu-open');
   });
@@ -372,6 +374,7 @@ function renderShell(quiet = false) {
   ).join('');
 
   refreshRequestsBadge();
+  refreshBell();
   $$('#menu [data-section]').forEach((b) => b.addEventListener('click', () => {
     go(b.dataset.section);
     $('.app').classList.remove('menu-open');
@@ -411,6 +414,64 @@ function go(sectionId) {
   content.style.animation = 'none'; void content.offsetHeight; content.style.animation = '';
   (SECTIONS[sectionId] || renderComingSoon)(content, item);
   track('PageView');
+  refreshBell();
+}
+
+// ---------------------------------------------------------------------
+// Sininho de notificações (equipe da True Elo)
+// Mostra o que espera uma ação: relatórios mensais em rascunho e pedidos de extensão pendentes.
+// ---------------------------------------------------------------------
+let bellItems = [];
+let bellTimer = null;
+async function refreshBell() {
+  const btns = $$('.bell-btn');
+  const canSee = state.profile && !state.preview && myLevel() >= 2;
+  btns.forEach((b) => b.classList.toggle('hidden-bell', !canSee));
+  if (!canSee) { bellItems = []; return; }
+  if (!bellTimer) bellTimer = setInterval(refreshBell, 5 * 60 * 1000);
+  const items = [];
+  try {
+    if (myLevel() >= 3) {
+      const { data: drafts } = await sb.from('reports').select('id, client_id, title, period_month')
+        .eq('kind', 'gerado').eq('status', 'rascunho').order('period_month', { ascending: false });
+      if (drafts?.length) {
+        if (!state.clients) await loadClients();
+        const names = drafts.map((d) => clientName(d.client_id)).filter(Boolean);
+        items.push({
+          section: 'relatorio-mensal', icon: 'chart',
+          title: `${drafts.length} relatório${drafts.length > 1 ? 's' : ''} mensa${drafts.length > 1 ? 'is' : 'l'} para revisar e publicar`,
+          text: names.slice(0, 3).join(', ') + (names.length > 3 ? ` e mais ${names.length - 3}` : '') + '. O cliente só vê depois que você publica.',
+        });
+      }
+    }
+    const { count } = await sb.from('extension_requests').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
+    if (count) items.push({
+      section: 'solicitacoes', icon: 'clock',
+      title: `${count} pedido${count > 1 ? 's' : ''} de extensão pendente${count > 1 ? 's' : ''}`,
+      text: 'Responda ao cliente e marque como atendido.',
+    });
+  } catch (e) { console.warn('sininho', e); }
+  bellItems = items;
+  const total = items.length;
+  $$('.bell-count').forEach((c) => { c.textContent = total || ''; c.classList.toggle('hidden', !total); });
+  if (!$('#bell-panel').classList.contains('hidden')) renderBellPanel();
+}
+function renderBellPanel() {
+  const panel = $('#bell-panel');
+  panel.innerHTML = `<h3>Notificações</h3>` + (bellItems.length
+    ? bellItems.map((it, i) => `<button type="button" class="bell-item" data-bell="${i}">${icon(it.icon)}<div><strong>${esc(it.title)}</strong><span>${esc(it.text)}</span></div></button>`).join('')
+    : '<p class="muted small" style="margin:0">Nada pendente por aqui. 👍</p>');
+  $$('[data-bell]', panel).forEach((b) => b.addEventListener('click', () => {
+    panel.classList.add('hidden');
+    $('.app').classList.remove('menu-open');
+    go(bellItems[Number(b.dataset.bell)].section);
+  }));
+}
+function toggleBell() {
+  const panel = $('#bell-panel');
+  const opening = panel.classList.contains('hidden');
+  if (opening) { renderBellPanel(); panel.classList.remove('hidden'); refreshBell(); }
+  else panel.classList.add('hidden');
 }
 
 const SECTIONS = {

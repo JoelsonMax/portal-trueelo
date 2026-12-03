@@ -217,6 +217,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--c
 .modal-actions .btn { flex: 1; }
 
 .only-mobile { display: none; }
+.only-desktop { display: initial; }
 
 
 /* ---------- Etapa 2: documentos, relatórios, linha do tempo ---------- */
@@ -400,6 +401,7 @@ details.card > summary::-webkit-details-marker { display: none; }
 }
 @media (max-width: 820px) {
   .only-mobile { display: initial; }
+  .only-desktop { display: none !important; }
   .topbar { display: flex; align-items: center; gap: 10px; padding: 12px 14px; padding-top: max(12px, env(safe-area-inset-top)); background: rgba(6, 11, 58, .9); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; }
   .topbar-spacer { width: 36px; }
   .topbar .brand { flex: 1; justify-content: center; }
@@ -479,3 +481,18 @@ body.phone-open { overflow: hidden; }
   .pay-modal-actions { grid-template-columns: 1fr 1fr; }
   .pay-modal-actions #pay-go { grid-column: 1 / -1; grid-row: 1; }
 }
+
+/* Sininho de notificações */
+.bell-btn { position: relative; }
+.bell-btn.hidden-bell { display: none; }
+.bell-count { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--gold, #c0904d); color: #00001b; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.bell-count.hidden { display: none; }
+.desk-bell { margin-left: auto; }
+.bell-panel { position: fixed; top: 70px; left: 20px; width: min(360px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; z-index: 40; padding: 14px; }
+.bell-panel h3 { margin: 0 0 10px; font-size: 1rem; }
+.bell-item { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--border); padding: 10px 2px; color: inherit; cursor: pointer; font: inherit; }
+.bell-item:first-of-type { border-top: 0; }
+.bell-item:hover { background: rgba(56, 156, 182, .08); }
+.bell-item strong { display: block; }
+.bell-item span { color: var(--muted, #9aa3bd); font-size: .88rem; }
+@media (max-width: 820px) { .bell-panel { top: 58px; left: auto; right: 8px; } }

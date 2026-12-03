@@ -121,6 +121,10 @@
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-top">
           <div class="brand" data-logo></div>
+          <span class="desk-bell only-desktop"><button class="icon-btn bell-btn" type="button" data-action="bell" aria-label="Notificações" title="Notificações">
+            <svg viewBox="0 0 24 24"><path d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2a2 2 0 01-.6 1.4L4 17h5m6 0a3 3 0 11-6 0m6 0H9"/></svg>
+            <span class="bell-count hidden"></span>
+          </button></span>
           <button class="icon-btn only-mobile" type="button" data-action="close-menu" aria-label="Fechar menu">✕</button>
         </div>
         <nav id="menu" class="menu" aria-label="Menu principal"></nav>
@@ -139,11 +143,16 @@
 
       <div class="main">
         <div id="preview-bar" class="preview-bar hidden" role="status"></div>
+        <div id="bell-panel" class="bell-panel card hidden" role="dialog" aria-label="Notificações"></div>
         <header class="topbar only-mobile">
           <button class="icon-btn" type="button" data-action="open-menu" aria-label="Abrir menu">
             <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
           </button>
           <div class="brand brand-sm" data-logo></div>
+          <button class="icon-btn bell-btn" type="button" data-action="bell" aria-label="Notificações" title="Notificações">
+            <svg viewBox="0 0 24 24"><path d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2a2 2 0 01-.6 1.4L4 17h5m6 0a3 3 0 11-6 0m6 0H9"/></svg>
+            <span class="bell-count hidden"></span>
+          </button>
           <button type="button" class="avatar avatar-sm" id="topbar-user" data-go-section="conta" aria-label="Minha conta"></button>
         </header>
         <section id="content" class="content"></section>
