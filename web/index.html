@@ -129,13 +129,16 @@
         </div>
         <nav id="menu" class="menu" aria-label="Menu principal"></nav>
         <div class="sidebar-user">
-          <div class="avatar" id="user-avatar"></div>
-          <div class="user-info">
-            <strong id="user-name"></strong>
-            <span id="user-role"></span>
+          <div class="sidebar-user-row">
+            <div class="avatar" id="user-avatar"></div>
+            <div class="user-info">
+              <strong id="user-name"></strong>
+              <span id="user-role"></span>
+            </div>
           </div>
-          <button class="icon-btn" type="button" data-action="logout" title="Sair" aria-label="Sair">
+          <button class="btn-logout" type="button" data-action="logout">
             <svg viewBox="0 0 24 24"><path d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
+            <span class="logout-label">Sair da conta</span>
           </button>
         </div>
       </aside>
@@ -153,8 +156,17 @@
             <svg viewBox="0 0 24 24"><path d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2a2 2 0 01-.6 1.4L4 17h5m6 0a3 3 0 11-6 0m6 0H9"/></svg>
             <span class="bell-count hidden"></span>
           </button>
-          <button type="button" class="avatar avatar-sm" id="topbar-user" data-go-section="conta" aria-label="Minha conta"></button>
+          <button type="button" class="avatar avatar-sm" id="topbar-user" data-action="user-menu" aria-label="Minha conta e sair" aria-haspopup="menu" aria-expanded="false"></button>
         </header>
+        <div id="user-menu" class="user-menu card hidden" role="menu" aria-label="Conta">
+          <div class="user-menu-who"><strong id="um-name"></strong><span id="um-role"></span></div>
+          <button type="button" role="menuitem" data-go-section="conta">
+            <svg viewBox="0 0 24 24"><path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>Minha conta
+          </button>
+          <button type="button" role="menuitem" class="danger" data-action="logout">
+            <svg viewBox="0 0 24 24"><path d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg><span class="logout-label">Sair da conta</span>
+          </button>
+        </div>
         <section id="content" class="content"></section>
       </div>
     </div>

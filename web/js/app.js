@@ -230,7 +230,18 @@ async function enterApp() {
   show('screen-app');
 }
 
+function toggleUserMenu() {
+  const m = $('#user-menu');
+  const open = m.classList.toggle('hidden') === false;
+  $('#topbar-user')?.setAttribute('aria-expanded', String(open));
+}
+function closeUserMenu() {
+  $('#user-menu')?.classList.add('hidden');
+  $('#topbar-user')?.setAttribute('aria-expanded', 'false');
+}
+
 async function logout() {
+  closeUserMenu();
   state.loggingOut = true;
   try { await sb.auth.signOut(); } catch { /* ignora */ }
   state.profile = null;
@@ -245,13 +256,16 @@ async function logout() {
 // ---------------------------------------------------------------------
 function bindStaticEvents() {
   document.addEventListener('click', (e) => {
+    const action0 = e.target.closest('[data-action]')?.dataset.action;
+    if (action0 !== 'user-menu' && !e.target.closest('#user-menu .user-menu-who')) closeUserMenu();
     const sectionBtn = e.target.closest('[data-go-section]');
     if (sectionBtn && state.profile) { goSection(sectionBtn.dataset.goSection); return; }
     const go = e.target.closest('[data-go]');
     if (go) { show(go.dataset.go); return; }
     const action = e.target.closest('[data-action]')?.dataset.action;
     if (action === 'logout') { if (state.preview) stopPreview(); else logout(); }
-    if (action === 'bell') { toggleBell(); return; }
+    if (action === 'user-menu') { $('#bell-panel')?.classList.add('hidden'); toggleUserMenu(); return; }
+    if (action === 'bell') { closeUserMenu(); toggleBell(); return; }
     if (!e.target.closest('#bell-panel')) $('#bell-panel')?.classList.add('hidden');
     if (action === 'open-menu') $('.app').classList.add('menu-open');
     if (action === 'close-menu') $('.app').classList.remove('menu-open');
@@ -365,6 +379,9 @@ function renderShell(quiet = false) {
   $('#user-role').textContent = roleLabel(p.role);
   const top = $('#topbar-user');
   if (top) { top.textContent = initials(p.name || p.email); top.title = p.name || p.email; }
+  $('#um-name').textContent = p.name || p.email;
+  $('#um-role').textContent = roleLabel(p.role);
+  $$('.logout-label').forEach((el) => { el.textContent = state.preview ? 'Sair da visualização' : 'Sair da conta'; });
   if (p.name && !quiet) toast(state.justSetPassword ? `Bem-vindo à True Elo, ${p.name}!` : `Olá, ${p.name}!`, 'ok');
   state.justSetPassword = false;
 
