@@ -9,6 +9,10 @@ const CONSENT_KEY = 'trueelo-cookies';
 let cfg = {};
 let sbClient = null;
 let loaded = false;
+let paused = false;   // "Ver como cliente": nada é medido enquanto a equipe visualiza
+
+/** Pausa (ou volta) toda a medição: Pixel, GA4, Google Ads e API de Conversões. */
+export function setTrackingPaused(value) { paused = !!value; }
 
 const store = {
   get() { try { return localStorage.getItem(CONSENT_KEY); } catch { return null; } },
@@ -21,7 +25,7 @@ const hasAnyTag = () => !!(cfg.int_meta_pixel_id || cfg.int_ga4_measurement_id |
 export function initTracking(settings, sb) {
   cfg = settings || {};
   sbClient = sb;
-  if (!hasAnyTag()) return;                                // nada configurado: nem mostra o aviso
+  if (paused || !hasAnyTag()) return;                                // nada configurado: nem mostra o aviso
   const c = consentStatus();
   if (c === 'granted') loadTags();
   else if (!c) showBanner();
@@ -108,7 +112,7 @@ const GA_NAMES = { PageView: 'page_view', ViewContent: 'view_item', Lead: 'gener
  * @param {object} data  ex.: { content_name: 'Relatório', months: 6 }
  */
 export function track(name, data = {}) {
-  if (consentStatus() !== 'granted' || !hasAnyTag()) return;
+  if (paused || consentStatus() !== 'granted' || !hasAnyTag()) return;
   const eventId = newId();
   const custom = { ...data };
 

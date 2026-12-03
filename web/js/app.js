@@ -6,7 +6,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, WHATSAPP_NUMBER } from './config.js';
 import { setupMarketing, renderPerformance, renderMonthlyReport, renderClientAccounts, renderIntegrations, showGeneratedReport } from './marketing.js';
-import { initTracking, track, openCookiePreferences, consentStatus } from './tracking.js';
+import { initTracking, track, openCookiePreferences, consentStatus, setTrackingPaused } from './tracking.js';
 
 // Lê o endereço ANTES do Supabase limpar, para saber se a pessoa chegou
 // por um link de convite ou de recuperação de senha.
@@ -19,6 +19,11 @@ const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 });
 
 const SITE_URL = window.location.origin + window.location.pathname.replace(/index\.html$/, '');
+
+// "Ver como cliente" no formato de celular: o portal abre dentro de uma moldura
+// com ?ver_como=<id do cliente> e já entra no modo de visualização.
+const PREVIEW_PARAM = new URLSearchParams(window.location.search).get('ver_como');
+const IN_FRAME = window.self !== window.top;
 
 // ---------------------------------------------------------------------
 // Papéis
@@ -34,7 +39,7 @@ const ROLES = {
 const levelOf = (role) => ROLES[role]?.level ?? 0;
 const roleLabel = (role) => ROLES[role]?.label ?? role;
 
-const state = { session: null, profile: null, loggingOut: false, section: 'inicio', users: [], logoUrl: null };
+const state = { session: null, profile: null, loggingOut: false, section: 'inicio', users: [], logoUrl: null, preview: null };
 
 // ---------------------------------------------------------------------
 // Utilidades
@@ -77,6 +82,8 @@ function clearUrlHash() {
 }
 
 const ICONS = {
+  eye: '<path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>',
+  phone: '<path d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>',
   home: '<path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>',
   doc: '<path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>',
   clock: '<path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>',
@@ -150,6 +157,7 @@ async function boot() {
   }
 
   await loadLogo();
+  if (PREVIEW_PARAM) setTrackingPaused(true);
   initTracking(state.integrations || {}, sb);
   track('PageView');
 
@@ -201,6 +209,14 @@ async function enterApp() {
   if (error || !profile) { show('screen-denied'); return; }
 
   state.profile = profile;
+
+  if (PREVIEW_PARAM) {
+    renderShell(true);
+    show('screen-app');
+    if (!(await startPreview(PREVIEW_PARAM))) go('inicio');
+    return;
+  }
+
   sb.rpc('touch_last_login').then(() => {}, () => {});
   sb.rpc('complete_due_transfers').then(() => {}, () => {});
 
@@ -229,7 +245,7 @@ function bindStaticEvents() {
     const go = e.target.closest('[data-go]');
     if (go) { show(go.dataset.go); return; }
     const action = e.target.closest('[data-action]')?.dataset.action;
-    if (action === 'logout') logout();
+    if (action === 'logout') { if (state.preview) stopPreview(); else logout(); }
     if (action === 'open-menu') $('.app').classList.add('menu-open');
     if (action === 'close-menu') $('.app').classList.remove('menu-open');
   });
@@ -327,6 +343,7 @@ const MENU = [
   { id: 'adm-servicos',   label: 'Gerenciar serviços',     icon: 'calendar', min: 4 },
   { id: 'relatorio-mensal', label: 'Relatório mensal',     icon: 'report',   min: 3 },
   { id: 'contas-clientes', label: 'Contas de anúncio',     icon: 'target',   min: 4 },
+  { id: 'ver-como-cliente', label: 'Ver como cliente',     icon: 'eye',      min: 5 },
   { id: 'marca',          label: 'Configurações da marca', icon: 'brush',    min: 6 },
   { id: 'integracoes',    label: 'Integrações',            icon: 'plug',     min: 6 },
   { id: 'propriedade',    label: 'Transferir propriedade', icon: 'shield',   min: 6, gold: true },
@@ -334,14 +351,14 @@ const MENU = [
 
 const myLevel = () => levelOf(state.profile?.role);
 
-function renderShell() {
+function renderShell(quiet = false) {
   const p = state.profile;
   $('#user-avatar').textContent = initials(p.name || p.email);
   $('#user-name').textContent = p.name || p.email;
   $('#user-role').textContent = roleLabel(p.role);
   const top = $('#topbar-user');
   if (top) { top.textContent = initials(p.name || p.email); top.title = p.name || p.email; }
-  if (p.name) toast(state.justSetPassword ? `Bem-vindo à True Elo, ${p.name}!` : `Olá, ${p.name}!`, 'ok');
+  if (p.name && !quiet) toast(state.justSetPassword ? `Bem-vindo à True Elo, ${p.name}!` : `Olá, ${p.name}!`, 'ok');
   state.justSetPassword = false;
 
   $('#menu').innerHTML = MENU.filter((m) => myLevel() >= m.min).map((m) => m.group
@@ -402,6 +419,7 @@ const SECTIONS = {
   desempenho: renderPerformance,
   'relatorio-mensal': renderMonthlyReport,
   'contas-clientes': renderClientAccounts,
+  'ver-como-cliente': renderPreviewPicker,
   integracoes: renderIntegrations,
 };
 
@@ -445,10 +463,11 @@ function renderAccount(el) {
       </div>
     </div>`;
 
-  $('#btn-cookies', el)?.addEventListener('click', openCookiePreferences);
+  $('#btn-cookies', el)?.addEventListener('click', () => { if (!previewBlocked()) openCookiePreferences(); });
 
   $('#pref-email-updates', el).addEventListener('change', async (e) => {
     const enabled = e.target.checked;
+    if (previewBlocked()) { e.target.checked = !enabled; return; }
     e.target.disabled = true;
     const { error } = await sb.rpc('set_email_updates', { enabled });
     e.target.disabled = false;
@@ -463,6 +482,7 @@ function renderAccount(el) {
   }
 
   $('#btn-change-password', el).addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    if (previewBlocked()) return;
     const { error } = await sb.auth.resetPasswordForEmail(p.email, { redirectTo: SITE_URL });
     if (error) {
       toast(error.status === 429 ? 'Você já pediu um link há pouco. Aguarde alguns minutos.' : 'Não foi possível enviar o e-mail. Tente novamente.', 'error');
@@ -544,6 +564,7 @@ function drawUsers() {
   }
 
   const isOwner = state.profile.role === 'proprietario';
+  const showPreview = canPreview();
   list.innerHTML = users.map((u) => {
     const badge = u.role === 'proprietario' ? 'owner' : u.role === 'administrador' ? 'admin' : '';
     const pending = !u.last_login;
@@ -556,11 +577,13 @@ function drawUsers() {
           <span class="badge ${badge}">${esc(roleLabel(u.role))}</span>
           <span class="muted small"> · ${pending ? 'Convite enviado, ainda não acessou' : 'Último acesso: ' + esc(fmtDateTime(u.last_login))}</span>
         </div>
-        ${canManage(u) ? `
+        ${(showPreview && u.role === 'usuario') || canManage(u) ? `
           <div class="row-actions">
+            ${showPreview && u.role === 'usuario' ? `<button type="button" class="icon-btn" data-act="preview" data-id="${u.id}" title="Ver como este cliente" aria-label="Ver como este cliente">${icon('eye')}</button>` : ''}
+            ${canManage(u) ? `
             <button type="button" class="icon-btn cyan" data-act="edit" data-id="${u.id}" title="Editar permissões" aria-label="Editar permissões">${icon('edit')}</button>
             ${isOwner ? `<button type="button" class="icon-btn gold" data-act="reset" data-id="${u.id}" title="Redefinir senha do usuário" aria-label="Redefinir senha do usuário">${icon('key')}</button>` : ''}
-            <button type="button" class="icon-btn red" data-act="delete" data-id="${u.id}" title="Excluir usuário" aria-label="Excluir usuário">${icon('trash')}</button>
+            <button type="button" class="icon-btn red" data-act="delete" data-id="${u.id}" title="Excluir usuário" aria-label="Excluir usuário">${icon('trash')}</button>` : ''}
           </div>` : ''}
       </div>`;
   }).join('');
@@ -568,6 +591,7 @@ function drawUsers() {
   $$('[data-act]', list).forEach((b) => b.addEventListener('click', () => {
     const user = state.users.find((u) => u.id === b.dataset.id);
     if (!user) return;
+    if (b.dataset.act === 'preview') { startPreview(user.id); return; }
     if (b.dataset.act === 'edit') openEditRole(user);
     if (b.dataset.act === 'reset') openResetPassword(user);
     if (b.dataset.act === 'delete') openDeleteUser(user);
@@ -798,14 +822,15 @@ async function renderHome(el) {
 
   try {
     const mine = (q) => (isClient() ? q.eq('client_id', p.id) : q);
+    const published = (q) => (isClient() ? q.eq('status', 'publicado') : q);
     const [docs, reps, svc, recentDocs, recentReps] = await Promise.all([
       mine(sb.from('documents').select('id', { count: 'exact', head: true })),
-      mine(sb.from('reports').select('id', { count: 'exact', head: true })),
+      published(mine(sb.from('reports').select('id', { count: 'exact', head: true }))),
       isClient()
         ? sb.from('services').select('*').eq('client_id', p.id).maybeSingle()
         : sb.from('services').select('client_id', { count: 'exact', head: true }),
       mine(sb.from('documents').select('id, name, created_at, client_id, url, storage_path').order('created_at', { ascending: false }).limit(5)),
-      mine(sb.from('reports').select('id, title, report_date, created_at, client_id, url, storage_path').order('created_at', { ascending: false }).limit(5)),
+      published(mine(sb.from('reports').select('id, title, report_date, created_at, client_id, url, storage_path, kind, data, comment, status').order('created_at', { ascending: false }).limit(5))),
     ]);
     if (isStaff()) await loadClients();
 
@@ -863,7 +888,9 @@ async function renderDocuments(el) {
   } else $('#docs-toolbar', el).remove();
 
   let docs = [];
-  const { data, error } = await sb.from('documents').select('*').order('created_at', { ascending: false });
+  let docsQuery = sb.from('documents').select('*').order('created_at', { ascending: false });
+  if (isClient()) docsQuery = docsQuery.eq('client_id', state.profile.id);
+  const { data, error } = await docsQuery;
   if (error) { toast('Não foi possível carregar os documentos.', 'error'); return; }
   docs = data || [];
   draw();
@@ -979,7 +1006,9 @@ async function renderReports(el) {
   $('#rep-month', el).addEventListener('change', draw);
   $('#rep-clear', el).addEventListener('click', () => { $('#rep-month', el).value = ''; draw(); });
 
-  const { data, error } = await sb.from('reports').select('*').order('report_date', { ascending: false });
+  let repsQuery = sb.from('reports').select('*').order('report_date', { ascending: false });
+  if (isClient()) repsQuery = repsQuery.eq('client_id', state.profile.id).eq('status', 'publicado');
+  const { data, error } = await repsQuery;
   if (error) { toast('Não foi possível carregar os relatórios.', 'error'); return; }
   const reports = data || [];
   draw();
@@ -1387,6 +1416,7 @@ async function renderOwnership(el) {
 const EXTEND_OPTIONS = [3, 6, 9, 12];
 
 function openExtendModal() {
+  if (previewBlocked()) return;
   openModal(`
     <h3>Solicitar extensão do serviço</h3>
     <form class="form" id="form-extend" novalidate>
@@ -1579,6 +1609,123 @@ function closeModal() {
 document.addEventListener('click', (e) => {
   if (e.target.closest('a[href*="wa.me"]')) track('Contact', { content_name: 'WhatsApp' });
 });
+
+// ---------------------------------------------------------------------
+// Ver como cliente (Proprietário e Administradores)
+// Mostra o portal exatamente como o cliente vê, com os dados dele, sem
+// entrar na conta dele: nada é gravado e a medição (Pixel, GA4, Google Ads)
+// fica desligada enquanto a visualização estiver aberta.
+// ---------------------------------------------------------------------
+const realProfile = () => state.preview?.real || state.profile;
+const canPreview = () => levelOf(realProfile()?.role) >= 5;
+
+function previewBlocked() {
+  if (!state.preview) return false;
+  toast('Você está só visualizando: esta ação fica disponível apenas para o cliente.', 'info');
+  return true;
+}
+
+async function startPreview(clientId) {
+  if (!canPreview()) { toast('Só o Proprietário e os Administradores podem ver o portal como cliente.', 'error'); return false; }
+  const { data: client, error } = await sb.from('profiles')
+    .select('id, name, email, phone, role, created_at, last_login, email_updates')
+    .eq('id', clientId).eq('role', 'usuario').maybeSingle();
+  if (error || !client) { toast('Cliente não encontrado.', 'error'); return false; }
+  state.preview = { real: realProfile(), client };
+  state.profile = client;
+  setTrackingPaused(true);
+  closeModal();
+  renderShell(true);
+  renderPreviewBar();
+  go('inicio');
+  window.scrollTo(0, 0);
+  return true;
+}
+
+function stopPreview() {
+  if (!state.preview) return;
+  if (IN_FRAME) { window.parent.postMessage({ type: 'trueelo-fechar-celular' }, window.location.origin); return; }
+  state.profile = state.preview.real;
+  state.preview = null;
+  setTrackingPaused(false);
+  closeModal();
+  renderShell(true);
+  renderPreviewBar();
+  go('ver-como-cliente');
+}
+
+function renderPreviewBar() {
+  const bar = $('#preview-bar');
+  if (!bar) return;
+  document.body.classList.toggle('previewing', !!state.preview);
+  if (!state.preview) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  const c = state.preview.client;
+  bar.classList.remove('hidden');
+  bar.innerHTML = `
+    <div class="preview-text">${icon('eye')}<span>Você está vendo o portal como <strong>${esc(c.name || c.email)}</strong>${IN_FRAME ? ' · no celular' : ''}</span></div>
+    <div class="preview-actions">
+      ${IN_FRAME ? '' : `<button type="button" class="btn btn-ghost btn-sm" id="pv-mobile">${icon('phone')} Ver no celular</button>`}
+      <button type="button" class="btn btn-gold btn-sm" id="pv-exit">${IN_FRAME ? 'Fechar' : 'Sair da visualização'}</button>
+    </div>`;
+  $('#pv-mobile')?.addEventListener('click', () => openMobilePreview(c));
+  $('#pv-exit').addEventListener('click', stopPreview);
+}
+
+function openMobilePreview(client) {
+  closeMobilePreview();
+  const wrap = document.createElement('div');
+  wrap.id = 'phone-preview';
+  wrap.className = 'phone-overlay';
+  wrap.setAttribute('role', 'dialog');
+  wrap.setAttribute('aria-modal', 'true');
+  wrap.innerHTML = `
+    <div class="phone-head">
+      <span>${icon('phone')} ${esc(client.name || client.email)} · como o cliente vê no celular</span>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-phone>Fechar</button>
+    </div>
+    <div class="phone-frame"><iframe src="${SITE_URL}?ver_como=${encodeURIComponent(client.id)}" title="Prévia do portal no celular"></iframe></div>
+    <p class="muted small phone-note">Dá para navegar normalmente dentro do celular. Nada do que for clicado aqui vale como ação do cliente.</p>`;
+  document.body.appendChild(wrap);
+  document.body.classList.add('phone-open');
+  $('[data-close-phone]', wrap).addEventListener('click', closeMobilePreview);
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) closeMobilePreview(); });
+}
+
+function closeMobilePreview() {
+  $('#phone-preview')?.remove();
+  document.body.classList.remove('phone-open');
+}
+
+window.addEventListener('message', (e) => {
+  if (e.origin === window.location.origin && e.data?.type === 'trueelo-fechar-celular') closeMobilePreview();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMobilePreview(); });
+
+async function renderPreviewPicker(el) {
+  el.innerHTML = `
+    <div class="page-head"><div><h1>Ver como cliente</h1><p class="muted">Veja o portal exatamente como cada cliente vê, com os dados dele, no computador ou no celular.</p></div></div>
+    <div class="card notice-card">
+      <p style="margin:0">Na visualização você <strong>só olha</strong>: nada é gravado em nome do cliente, o "último acesso" dele não muda e a medição (Pixel da Meta, Google Analytics e Google Ads) fica desligada. Relatórios em rascunho não aparecem, como para o cliente.</p>
+    </div>
+    <div id="pv-list" class="list">${loadingCard()}</div>`;
+  try { await loadClients(true); } catch { toast('Não foi possível carregar os clientes.', 'error'); return; }
+  const box = $('#pv-list', el);
+  const clients = state.clients || [];
+  if (!clients.length) { box.innerHTML = emptyCard('users', 'Nenhum cliente cadastrado ainda. Cadastre clientes (função "Usuário") em Gerenciar usuários.'); return; }
+  box.innerHTML = clients.map((c, i) => `
+    <div class="card row">
+      <div class="avatar">${esc(initials(c.name || c.email))}</div>
+      <div class="row-main"><h4>${esc(c.name || '(sem nome)')}</h4><p>${esc(c.email)}</p></div>
+      <div class="row-actions pv-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-pv="desk" data-i="${i}">${icon('eye')} Ver no computador</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-pv="phone" data-i="${i}">${icon('phone')} Ver no celular</button>
+      </div>
+    </div>`).join('');
+  $$('[data-pv]', box).forEach((b) => b.addEventListener('click', () => {
+    const c = clients[+b.dataset.i];
+    if (b.dataset.pv === 'phone') openMobilePreview(c); else startPreview(c.id);
+  }));
+}
 
 setupMarketing({
   sb, state, SITE_URL, SUPABASE_URL, $, $$, esc, toast, icon, busy, openModal, closeModal, confirmModal,
