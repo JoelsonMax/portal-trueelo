@@ -5,7 +5,8 @@
 //  preview  { client_id, month: "AAAA-MM" }                      -> devolve os números (não salva)
 //  salvar   { client_id, month, comment, publish: bool, resend }  -> salva rascunho ou publica + e-mail
 //  publicar { report_id, resend }                                 -> publica um rascunho + e-mail
-//  rascunhos_do_mes (agendador, dia 1)                            -> rascunho do mês anterior p/ cada cliente
+//  rascunhos_do_mes (agendador, dia 1)                            -> relatório do mês anterior de cada cliente,
+//                                                                    já PUBLICADO (aparece para o cliente) + e-mail
 //
 // Quem pode: Editor para cima (portal) ou o agendador (x-cron-secret).
 // E-mail ao cliente só sai se ele aceita e-mails informativos (profiles.email_updates).
@@ -244,20 +245,24 @@ Deno.serve(async (req) => {
         let created = 0;
         for (const a of accounts ?? []) {
           if (!a.meta_ad_account_id && !a.google_ads_customer_id && !a.ga4_property_id) continue;
-          const { data: existing } = await admin.from("reports").select("id, status").eq("client_id", a.client_id).eq("kind", "gerado").eq("period_month", `${month}-01`).maybeSingle();
+          const { data: existing } = await admin.from("reports").select("id, status, comment").eq("client_id", a.client_id).eq("kind", "gerado").eq("period_month", `${month}-01`).maybeSingle();
           if (existing?.status === "publicado") continue;
-          try { await saveReport(a.client_id, month, "", "rascunho"); created++; } catch (e) { console.error(e); }
+          try {
+            const id = await saveReport(a.client_id, month, existing?.comment ?? "", "publicado");
+            await publishAndEmail(id);
+            created++;
+          } catch (e) { console.error(e); }
         }
         if (created) {
           const { data: owner } = await admin.from("profiles").select("name, email").eq("role", "proprietario").maybeSingle();
           if (owner) {
             await sendEmail({ email: owner.email, name: owner.name },
-              `${created} rascunho${created > 1 ? "s" : ""} de relatório mensal pronto${created > 1 ? "s" : ""}`,
+              `${created} relatório${created > 1 ? "s" : ""} mensa${created > 1 ? "is" : "l"} publicado${created > 1 ? "s" : ""}`,
               `<div style="font-family:Arial,sans-serif;background:#00001b;padding:32px 16px"><div style="max-width:560px;margin:0 auto;background:#060b3a;border-radius:14px;padding:28px;color:#f1f4fa">
                 <p style="margin:0 0 18px;font-size:22px;font-weight:bold"><span style="color:#389cb6">True</span><span style="color:#c0904d">Elo</span></p>
-                <h2 style="margin:0 0 12px;font-size:20px;color:#fff">Os rascunhos de ${esc(monthBounds(month).label)} estão prontos</h2>
-                <p style="line-height:1.6;color:#cdd3e3">O portal montou ${created} relatório${created > 1 ? "s" : ""} com os números do mês. Revise, escreva o comentário da equipe e publique com um clique.</p>
-                <p style="margin:20px 0;text-align:center"><a href="${esc(site)}#relatorio-mensal" style="background:#389cb6;color:#fff;padding:13px 26px;border-radius:10px;text-decoration:none;font-weight:bold">Revisar rascunhos</a></p>
+                <h2 style="margin:0 0 12px;font-size:20px;color:#fff">Os relatórios de ${esc(monthBounds(month).label)} foram publicados</h2>
+                <p style="line-height:1.6;color:#cdd3e3">O portal montou e publicou ${created} relatório${created > 1 ? "s" : ""} com os números do mês. Cada cliente já vê o seu na Central de Relatórios e recebeu o aviso por e-mail (quem não desligou os e-mails informativos). Se quiser, você pode abrir o relatório e acrescentar o comentário da equipe.</p>
+                <p style="margin:20px 0;text-align:center"><a href="${esc(site)}#relatorio-mensal" style="background:#389cb6;color:#fff;padding:13px 26px;border-radius:10px;text-decoration:none;font-weight:bold">Ver relatórios</a></p>
               </div></div>`);
           }
         }

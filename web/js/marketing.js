@@ -309,7 +309,7 @@ export async function renderMonthlyReport(el) {
           <button type="button" class="btn btn-ghost" id="rm-draft">Salvar rascunho</button>
           <button type="submit" class="btn btn-gold" id="rm-publish">${ctx.icon('upload')} Publicar e enviar</button>
         </div>
-        <p class="muted small" style="margin:0">Ao publicar, o relatório aparece na Central de Relatórios do cliente e vai por e-mail para ele (se ele não tiver desligado os e-mails informativos). No dia 1 de cada mês, o portal já deixa os rascunhos prontos para você.</p>
+        <p class="muted small" style="margin:0">Ao publicar, o relatório aparece na Central de Relatórios do cliente e vai por e-mail para ele (se ele não tiver desligado os e-mails informativos). No dia 1 de cada mês, o portal publica sozinho o relatório do mês anterior de cada cliente e avisa por e-mail. Você pode abrir depois e acrescentar o comentário da equipe.</p>
       </form>
       <div id="rm-preview-box" class="card report-preview"><p class="muted center" style="margin:40px 0">Escolha o cliente e o mês e clique em <strong>Pré-visualizar</strong>.</p></div>
     </div>
