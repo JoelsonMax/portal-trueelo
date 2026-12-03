@@ -76,18 +76,87 @@ const shortDay = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
 // ---------------------------------------------------------------------
 // Relatório gerado: o mesmo desenho na prévia, no portal do cliente e no PDF
 // ---------------------------------------------------------------------
-export function reportHTML(data, comment, clientNameText) {
+// Catálogo de métricas que podem aparecer no relatório (a ordem é a de exibição padrão)
+export const METRICS = [
+  { key: 'spend', label: 'Investimento' },
+  { key: 'conversions', label: 'Resultados', hint: 'Contatos, compras e conversões' },
+  { key: 'cpa', label: 'Custo por resultado' },
+  { key: 'clicks', label: 'Cliques' },
+  { key: 'impressions', label: 'Impressões' },
+  { key: 'ctr', label: 'Taxa de cliques (CTR)' },
+  { key: 'reach', label: 'Alcance', hint: 'Pessoas diferentes que viram os anúncios' },
+  { key: 'cpc', label: 'Custo por clique' },
+  { key: 'leads', label: 'Contatos (leads)' },
+  { key: 'purchases', label: 'Compras' },
+  { key: 'conversion_value', label: 'Valor em vendas' },
+  { key: 'sessions', label: 'Visitas ao site' },
+  { key: 'users', label: 'Pessoas no site' },
+  { key: 'pageviews', label: 'Páginas vistas' },
+];
+const DEFAULT_OPTIONS = {
+  metrics: ['spend', 'conversions', 'cpa', 'clicks', 'impressions', 'ctr', 'conversion_value', 'sessions', 'users'],
+  labels: {},
+  sections: { chart: true, channels: true, creatives: true },
+};
+export function reportOptions(data) {
+  const o = data?.options || {};
+  return {
+    metrics: Array.isArray(o.metrics) ? o.metrics.filter((k) => METRICS.some((m) => m.key === k)) : [...DEFAULT_OPTIONS.metrics],
+    labels: { ...(o.labels || {}) },
+    sections: { ...DEFAULT_OPTIONS.sections, ...(o.sections || {}) },
+  };
+}
+
+export function reportHTML(data, comment, clientNameText, optionsOverride) {
   const { esc } = ctx;
   if (!data) return '<p class="muted">Relatório sem dados.</p>';
+  const o = optionsOverride || reportOptions(data);
   const t = data.totals || {};
   const p = t.prev || {};
   const ga = data.sources?.ga4;
   const kpi = (label, value, ch, hint = '') => `
-    <div class="kpi"><span class="kpi-label">${label}</span><strong>${value}</strong>${ch || ''}${hint ? `<span class="kpi-hint">${hint}</span>` : ''}</div>`;
+    <div class="kpi"><span class="kpi-label">${esc(label)}</span><strong>${value}</strong>${ch || ''}${hint ? `<span class="kpi-hint">${esc(hint)}</span>` : ''}</div>`;
+  const L = (k) => o.labels[k] || METRICS.find((m) => m.key === k)?.label || k;
+  const H = (k) => METRICS.find((m) => m.key === k)?.hint || '';
+  const CARD = {
+    spend: () => kpi(L('spend'), brl(t.spend), change(t.spend, p.spend)),
+    conversions: () => kpi(L('conversions'), dec(t.conversions, 0), change(t.conversions, p.conversions), H('conversions')),
+    cpa: () => kpi(L('cpa'), t.conversions ? brl(t.cpa) : '—', change(t.cpa, p.cpa, true)),
+    clicks: () => kpi(L('clicks'), int(t.clicks), change(t.clicks, p.clicks)),
+    impressions: () => kpi(L('impressions'), int(t.impressions), change(t.impressions, p.impressions)),
+    ctr: () => kpi(L('ctr'), dec(t.ctr) + '%', change(t.ctr, p.ctr)),
+    reach: () => (t.reach ? kpi(L('reach'), int(t.reach), change(t.reach, p.reach), H('reach')) : ''),
+    cpc: () => kpi(L('cpc'), brl(t.cpc), change(t.cpc, p.cpc, true)),
+    leads: () => kpi(L('leads'), int(t.leads), change(t.leads, p.leads)),
+    purchases: () => kpi(L('purchases'), int(t.purchases), change(t.purchases, p.purchases)),
+    conversion_value: () => (t.conversion_value ? kpi(L('conversion_value'), brl(t.conversion_value), change(t.conversion_value, p.conversion_value), `Retorno: ${dec(t.roas)}x o investido`) : ''),
+    sessions: () => (ga ? kpi(L('sessions'), int(ga.sessions), change(ga.sessions, ga.prev?.sessions)) : ''),
+    users: () => (ga ? kpi(L('users'), int(ga.users), change(ga.users, ga.prev?.users)) : ''),
+    pageviews: () => (ga ? kpi(L('pageviews'), int(ga.pageviews), change(ga.pageviews, ga.prev?.pageviews)) : ''),
+  };
+  const cards = o.metrics.map((k) => CARD[k]?.() || '').join('');
   const srcRows = ['meta', 'google_ads'].filter((s) => data.sources?.[s]).map((s) => {
     const x = data.sources[s];
     return `<tr><td>${SOURCE_LABEL[s]}</td><td>${brl(x.spend)}</td><td>${int(x.impressions)}</td><td>${int(x.clicks)}</td><td>${dec(x.ctr)}%</td><td>${brl(x.cpc)}</td><td>${dec(x.conversions, 0)}</td><td>${x.conversions ? brl(x.cpa) : '—'}</td></tr>`;
   }).join('');
+  const creatives = (data.creatives || []).filter((c) => c.image || c.name);
+  const creativesHTML = o.sections.creatives && creatives.length ? `
+    <h3>Anúncios que mais trouxeram resultado</h3>
+    <div class="creative-grid">
+      ${creatives.map((c, i) => `
+        <div class="creative-card">
+          <div class="creative-img">${c.image ? `<img src="${esc(c.image)}" alt="Anúncio ${i + 1}" loading="lazy">` : '<span class="muted small">Sem imagem</span>'}<span class="creative-rank">${i + 1}º</span></div>
+          <div class="creative-body">
+            ${c.title ? `<strong>${esc(c.title)}</strong>` : ''}
+            ${c.body ? `<p class="muted small">${esc(c.body.length > 140 ? c.body.slice(0, 140) + '…' : c.body)}</p>` : ''}
+            <div class="creative-stats">
+              ${c.results ? `<span><b>${int(c.results)}</b> resultado${c.results >= 2 ? 's' : ''}</span>` : ''}
+              <span><b>${int(c.clicks)}</b> cliques</span>
+              <span><b>${brl(c.spend)}</b> investidos</span>
+            </div>
+          </div>
+        </div>`).join('')}
+    </div>` : '';
 
   return `
     <div class="report-doc">
@@ -100,34 +169,26 @@ export function reportHTML(data, comment, clientNameText) {
         <div class="brand" data-logo-static><span class="name"><span class="t">True</span><span class="e">Elo</span></span></div>
       </div>
       ${data.has_data ? `
-        <div class="kpi-grid">
-          ${kpi('Investimento', brl(t.spend), change(t.spend, p.spend))}
-          ${kpi('Resultados', dec(t.conversions, 0), change(t.conversions, p.conversions), 'Contatos, compras e conversões')}
-          ${kpi('Custo por resultado', t.conversions ? brl(t.cpa) : '—', change(t.cpa, p.cpa, true))}
-          ${kpi('Cliques', int(t.clicks), change(t.clicks, p.clicks))}
-          ${kpi('Impressões', int(t.impressions), change(t.impressions, p.impressions))}
-          ${kpi('Taxa de cliques (CTR)', dec(t.ctr) + '%', change(t.ctr, p.ctr))}
-          ${t.conversion_value ? kpi('Valor em vendas', brl(t.conversion_value), change(t.conversion_value, p.conversion_value), `Retorno: ${dec(t.roas)}x o investido`) : ''}
-          ${ga ? kpi('Visitas ao site', int(ga.sessions), change(ga.sessions, ga.prev?.sessions)) : ''}
-          ${ga ? kpi('Pessoas no site', int(ga.users), change(ga.users, ga.prev?.users)) : ''}
-        </div>
-        <p class="muted small">Setas comparam com o mês anterior.</p>
-        ${data.daily?.length ? '<div class="chart-box"><canvas id="report-chart" height="120"></canvas></div>' : ''}
-        ${srcRows ? `
+        ${cards ? `<div class="kpi-grid">${cards}</div><p class="muted small">Setas comparam com o mês anterior.</p>` : ''}
+        ${o.sections.chart && data.daily?.length ? '<div class="chart-box"><canvas id="report-chart" height="120"></canvas></div>' : ''}
+        ${o.sections.channels && srcRows ? `
           <h3>Resultados por canal</h3>
           <div class="table-wrap"><table class="data-table">
             <thead><tr><th>Canal</th><th>Investimento</th><th>Impressões</th><th>Cliques</th><th>CTR</th><th>Custo por clique</th><th>Resultados</th><th>Custo por resultado</th></tr></thead>
             <tbody>${srcRows}</tbody>
           </table></div>` : ''}
+        ${creativesHTML}
       ` : '<div class="notice gold">Ainda não há números de campanhas para este mês. Assim que as contas de anúncio forem conectadas, eles aparecem aqui.</div>'}
-      ${comment ? `<div class="report-comment"><span>Comentário da equipe True Elo</span><p>${esc(comment).replace(/\n/g, '<br>')}</p></div>` : ''}
+      ${comment ? `<div class="report-comment"><span>Conclusão do mês</span><p>${esc(comment).replace(/\n/g, '<br>')}</p></div>` : ''}
       <p class="muted small report-foot">Gerado pelo Portal True Elo em ${ctx.fmtDate(data.generated_at)}.</p>
     </div>`;
 }
 
-function drawReportChart(data) {
+function drawReportChart(data, canvasId = 'report-chart') {
   if (!data?.daily?.length) return;
-  drawChart(document.getElementById('report-chart'), {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  drawChart(canvas, {
     type: 'bar',
     data: {
       labels: data.daily.map((d) => shortDay(d.day)),
@@ -144,20 +205,212 @@ function drawReportChart(data) {
   });
 }
 
+const canManageReports = () => ctx.isStaff() && ctx.myLevel() >= 3;
+
+// Publica (e envia por e-mail) um relatório gerado, depois de confirmar
+async function publishReport(report) {
+  const ok = await ctx.confirmModal({
+    title: 'Publicar este relatório?',
+    text: `O relatório de <b>${ctx.esc(report.data?.label || '')}</b> passa a aparecer no portal de <b>${ctx.esc(ctx.clientName(report.client_id))}</b>, e ele recebe um aviso por e-mail (se tiver ativado os avisos).`,
+    confirmLabel: 'Publicar e enviar', kind: 'primary',
+  });
+  if (!ok) return false;
+  try {
+    const res = await ctx.callFunction('relatorio-mensal', { action: 'publicar', report_id: report.id, siteUrl: ctx.SITE_URL });
+    ctx.toast(res.emailed ? 'Relatório publicado e enviado por e-mail.' : 'Relatório publicado no portal do cliente.');
+    ctx.closeModal();
+    ctx.go(ctx.state.section);
+    return true;
+  } catch (e) { ctx.toast(e.message, 'error'); return false; }
+}
+
+function staffBar(report, where) {
+  const draft = report.status !== 'publicado';
+  return `
+    <div class="report-staff-bar no-print ${where}">
+      <span class="badge ${draft ? 'badge-gold' : 'badge-ok'}">${draft ? 'Rascunho: o cliente ainda não vê' : 'Publicado'}</span>
+      <div class="report-staff-actions">
+        <button type="button" class="btn btn-ghost btn-sm" data-report-edit>${ctx.icon('edit')} Editar</button>
+        ${draft ? `<button type="button" class="btn btn-primary btn-sm" data-report-publish>Publicar e enviar</button>` : ''}
+      </div>
+    </div>`;
+}
+
 // Abre um relatório gerado (cliente ou equipe)
 export function showGeneratedReport(report) {
-  const { openModal, $, esc } = ctx;
+  const { openModal, $, $$ } = ctx;
+  const staff = canManageReports();
   openModal(`
     <div class="report-modal-actions no-print">
       <button type="button" class="btn btn-ghost btn-sm" id="btn-print-report">${ctx.icon('download')} Salvar em PDF / imprimir</button>
       <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
     </div>
-    ${reportHTML(report.data, report.comment, ctx.isStaff() ? ctx.clientName(report.client_id) : '')}`);
+    ${staff ? staffBar(report, 'top') : ''}
+    ${reportHTML(report.data, report.comment, ctx.isStaff() ? ctx.clientName(report.client_id) : '')}
+    ${staff ? staffBar(report, 'bottom') : ''}`);
   $('#modal-card').classList.add('modal-wide');
   $('#btn-print-report').addEventListener('click', () => window.print());
+  if (staff) {
+    $$('[data-report-edit]').forEach((b) => b.addEventListener('click', () => openReportEditor(report)));
+    $$('[data-report-publish]').forEach((b) => b.addEventListener('click', () => publishReport(report)));
+  }
   drawReportChart(report.data);
-  ctx.track('ViewContent', { content_name: report.title || 'Relatório mensal', content_category: 'relatorio' });
-  void esc;
+  if (!ctx.isStaff()) ctx.track('ViewContent', { content_name: report.title || 'Relatório mensal', content_category: 'relatorio' });
+}
+
+// Editor do relatório: métricas, nomes, seções e conclusão, com prévia ao vivo
+export function openReportEditor(report) {
+  const { openModal, $, $$, esc } = ctx;
+  const data = report.data || {};
+  const opts = reportOptions(data);
+  let comment = report.comment ?? data.auto_conclusion ?? '';
+  const draft = report.status !== 'publicado';
+  const t = data.totals || {};
+  const ga = data.sources?.ga4;
+  const hasValue = {
+    reach: !!t.reach, conversion_value: !!t.conversion_value, sessions: !!ga, users: !!ga, pageviews: !!ga,
+  };
+  // ordem: escolhidas primeiro (na ordem salva), depois as demais
+  const ordered = [...opts.metrics, ...METRICS.map((m) => m.key).filter((k) => !opts.metrics.includes(k))];
+
+  const metricRow = (k) => {
+    const m = METRICS.find((x) => x.key === k);
+    const on = opts.metrics.includes(k);
+    const empty = k in hasValue && !hasValue[k];
+    return `
+      <li class="metric-row ${on ? 'on' : ''}" data-key="${k}">
+        <label class="switch-line">
+          <input type="checkbox" data-metric="${k}" ${on ? 'checked' : ''}>
+          <span>${esc(m.label)}</span>
+        </label>
+        <input type="text" class="metric-label" data-label="${k}" value="${esc(opts.labels[k] || '')}" placeholder="Nome no relatório (opcional)" maxlength="40">
+        ${empty ? '<span class="muted small">sem dados neste mês</span>' : ''}
+        <span class="metric-move">
+          <button type="button" class="icon-btn" data-up="${k}" aria-label="Subir">↑</button>
+          <button type="button" class="icon-btn" data-down="${k}" aria-label="Descer">↓</button>
+        </span>
+      </li>`;
+  };
+
+  openModal(`
+    <div class="report-modal-actions no-print">
+      <h3 style="margin:0;flex:1">Editar relatório: ${esc(data.label || '')}</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
+    </div>
+    <p class="muted small">${esc(ctx.clientName(report.client_id))}. As mudanças aparecem na prévia ao lado. Nada muda para o cliente até você salvar${draft ? ' e publicar' : ''}.</p>
+    <div class="report-editor">
+      <div class="report-editor-controls">
+        <h4>Números que aparecem</h4>
+        <p class="muted small">Marque o que mostrar. Use as setas para mudar a ordem. Se quiser, troque o nome que o cliente vê.</p>
+        <ul class="metric-list" id="metric-list">${ordered.map(metricRow).join('')}</ul>
+
+        <h4>Partes do relatório</h4>
+        <label class="switch-line"><input type="checkbox" data-section="chart" ${opts.sections.chart ? 'checked' : ''}><span>Gráfico dia a dia</span></label>
+        <label class="switch-line"><input type="checkbox" data-section="channels" ${opts.sections.channels ? 'checked' : ''}><span>Tabela por canal</span></label>
+        <label class="switch-line"><input type="checkbox" data-section="creatives" ${opts.sections.creatives ? 'checked' : ''}><span>Anúncios que mais trouxeram resultado ${(data.creatives || []).length ? `(${data.creatives.length})` : '<span class="muted small">(nenhum encontrado neste mês)</span>'}</span></label>
+
+        <h4>Conclusão do mês</h4>
+        <p class="muted small">Texto simples para o cliente entender o mês. Ele vai no portal e no e-mail.</p>
+        <textarea id="ed-comment" rows="8" maxlength="6000">${esc(comment)}</textarea>
+        <div class="row-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="ed-auto">Usar texto automático</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="ed-refresh" title="Busca de novo os números, os anúncios e a conclusão automática">Atualizar números</button>
+        </div>
+
+        <label class="switch-line ed-default"><input type="checkbox" id="ed-default"><span><b>Salvar estas escolhas como padrão deste cliente</b><br><span class="muted small">Os próximos relatórios dele já vêm assim.</span></span></label>
+      </div>
+      <div class="report-editor-preview" id="ed-preview"></div>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" id="ed-cancel">Voltar sem salvar</button>
+      <button type="button" class="btn ${draft ? 'btn-ghost' : 'btn-primary'}" id="ed-save">Salvar</button>
+      ${draft ? '<button type="button" class="btn btn-primary" id="ed-publish">Salvar e publicar</button>' : ''}
+    </div>`);
+  $('#modal-card').classList.add('modal-wide');
+
+  let current = data;
+  const collect = () => {
+    const metrics = $$('#metric-list .metric-row').map((li) => li.dataset.key).filter((k) => $(`[data-metric="${k}"]`).checked);
+    const labels = {};
+    $$('[data-label]').forEach((i) => { if (i.value.trim()) labels[i.dataset.label] = i.value.trim(); });
+    const sections = {};
+    $$('[data-section]').forEach((i) => { sections[i.dataset.section] = i.checked; });
+    return { metrics, labels, sections };
+  };
+  let timer;
+  const preview = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      $('#ed-preview').innerHTML = reportHTML(current, $('#ed-comment').value, ctx.clientName(report.client_id), collect());
+      if (collect().sections.chart) drawReportChart(current);
+    }, 120);
+  };
+  const list = $('#metric-list');
+  list.addEventListener('change', (e) => {
+    const k = e.target.dataset.metric;
+    if (k) e.target.closest('.metric-row').classList.toggle('on', e.target.checked);
+    preview();
+  });
+  list.addEventListener('input', preview);
+  list.addEventListener('click', (e) => {
+    const up = e.target.closest('[data-up]'), down = e.target.closest('[data-down]');
+    if (!up && !down) return;
+    const li = (up || down).closest('li');
+    if (up && li.previousElementSibling) list.insertBefore(li, li.previousElementSibling);
+    if (down && li.nextElementSibling) list.insertBefore(li.nextElementSibling, li);
+    preview();
+  });
+  $$('[data-section]').forEach((i) => i.addEventListener('change', preview));
+  $('#ed-comment').addEventListener('input', preview);
+  $('#ed-auto').addEventListener('click', () => {
+    if (!current.auto_conclusion) { ctx.toast('Ainda não há texto automático para este relatório. Clique em "Atualizar números".', 'error'); return; }
+    $('#ed-comment').value = current.auto_conclusion; preview();
+  });
+  $('#ed-cancel').addEventListener('click', () => showGeneratedReport(report));
+
+  const save = (publish, refresh = false) => ctx.callFunction('relatorio-mensal', {
+    action: 'editar', report_id: report.id, comment: $('#ed-comment').value, options: collect(),
+    save_default: $('#ed-default').checked, publish, refresh, siteUrl: ctx.SITE_URL,
+  });
+  $('#ed-refresh').addEventListener('click', (e) => ctx.busy(e.currentTarget, async () => {
+    try {
+      const res = await save(false, true);
+      current = res.data; report.data = res.data; report.comment = res.comment;
+      ctx.toast('Números e anúncios atualizados.');
+      preview();
+    } catch (err) { ctx.toast(err.message, 'error'); }
+  }));
+  $('#ed-save').addEventListener('click', (e) => ctx.busy(e.currentTarget, async () => {
+    try {
+      const res = await save(false);
+      ctx.toast($('#ed-default').checked ? 'Relatório salvo. Escolhas guardadas como padrão do cliente.' : 'Relatório salvo.');
+      Object.assign(report, { data: res.data, comment: res.comment });
+      ctx.go(ctx.state.section);
+      showGeneratedReport(report);
+    } catch (err) { ctx.toast(err.message, 'error'); }
+  }));
+  $('#ed-publish')?.addEventListener('click', async () => {
+    // a confirmação troca o conteúdo da janela: guarda as escolhas antes
+    const snap = { comment: $('#ed-comment').value, options: collect(), save_default: $('#ed-default').checked };
+    const ok = await ctx.confirmModal({
+      title: 'Salvar e publicar?',
+      text: `O relatório passa a aparecer no portal de <b>${esc(ctx.clientName(report.client_id))}</b>, e ele recebe um aviso por e-mail (se tiver ativado os avisos).`,
+      confirmLabel: 'Publicar e enviar', kind: 'primary',
+    });
+    if (!ok) {
+      openReportEditor({ ...report, comment: snap.comment, data: { ...current, options: snap.options } });
+      return;
+    }
+    try {
+      const res = await ctx.callFunction('relatorio-mensal', {
+        action: 'editar', report_id: report.id, ...snap, publish: true, siteUrl: ctx.SITE_URL,
+      });
+      ctx.toast(res.emailed ? 'Relatório publicado e enviado por e-mail.' : 'Relatório publicado no portal do cliente.');
+      ctx.closeModal();
+      ctx.go(ctx.state.section);
+    } catch (err) { ctx.toast(err.message, 'error'); }
+  });
+  preview();
 }
 
 // ---------------------------------------------------------------------
@@ -296,26 +549,27 @@ export async function renderMonthlyReport(el) {
   const { $, $$, esc, loadClients, clientSelect, sb, toast, busy, callFunction, confirmModal } = ctx;
   await loadClients(true).catch(() => toast('Não foi possível carregar os clientes.', 'error'));
   el.innerHTML = `
-    <div class="page-head"><div><h1>Relatório mensal</h1><p class="muted">Monte o relatório do mês com os números das campanhas, revise e envie ao cliente.</p></div></div>
-    <div class="report-builder">
-      <form class="card form" id="rm-form" novalidate>
-        <label>Cliente${clientSelect('rm-client')}</label>
-        <label>Mês do relatório<input type="month" id="rm-month" value="${prevMonthStr()}" required></label>
-        <label>Comentário da equipe (aparece no relatório e no e-mail)
-          <textarea id="rm-comment" rows="6" maxlength="4000" placeholder="Ex.: Neste mês, o custo por contato caiu 18% depois do novo criativo em vídeo. Para o próximo mês, vamos testar..."></textarea>
-        </label>
-        <div class="btn-row">
-          <button type="button" class="btn btn-ghost" id="rm-preview">${ctx.icon('chart')} Pré-visualizar</button>
-          <button type="button" class="btn btn-ghost" id="rm-draft">Salvar rascunho</button>
-          <button type="submit" class="btn btn-gold" id="rm-publish">${ctx.icon('upload')} Publicar e enviar</button>
-        </div>
-        <p class="muted small" style="margin:0">Ao publicar, o relatório aparece na Central de Relatórios do cliente e vai por e-mail para ele (se ele não tiver desligado os e-mails informativos). No dia 1 de cada mês, o portal deixa os rascunhos prontos e te avisa por e-mail e no sininho. O cliente só vê depois que você publica.</p>
-      </form>
-      <div id="rm-preview-box" class="card report-preview"><p class="muted center" style="margin:40px 0">Escolha o cliente e o mês e clique em <strong>Pré-visualizar</strong>.</p></div>
-    </div>
-    <h3 style="margin-top:30px">Relatórios gerados</h3>
-    <div class="toolbar"><select id="rm-filter"><option value="">Todos</option><option value="rascunho">Rascunhos</option><option value="publicado">Publicados</option></select></div>
-    <div id="rm-list" class="list"></div>`;
+    <div class="page-head"><div><h1>Relatório mensal</h1><p class="muted">No dia 1 de cada mês, o portal já deixa pronto o relatório do mês anterior de cada cliente. Clique em <strong>Visualizar</strong>, revise, edite se quiser e publique.</p></div></div>
+    <div class="toolbar"><select id="rm-filter"><option value="">Todos</option><option value="rascunho" selected>Para revisar (rascunhos)</option><option value="publicado">Publicados</option></select></div>
+    <div id="rm-list" class="list"></div>
+    <details class="card rm-manual" style="margin-top:26px">
+      <summary><strong>Gerar um relatório manualmente</strong> <span class="muted small">(para outro mês ou um cliente que ainda não tem)</span></summary>
+      <div class="report-builder" style="margin-top:14px">
+        <form class="card form" id="rm-form" novalidate>
+          <label>Cliente${clientSelect('rm-client')}</label>
+          <label>Mês do relatório<input type="month" id="rm-month" value="${prevMonthStr()}" required></label>
+          <label>Conclusão do mês (deixe em branco para usar o texto automático)
+            <textarea id="rm-comment" rows="5" maxlength="4000" placeholder="Texto simples para o cliente entender como foi o mês."></textarea>
+          </label>
+          <div class="btn-row">
+            <button type="button" class="btn btn-ghost" id="rm-preview">${ctx.icon('chart')} Pré-visualizar</button>
+            <button type="button" class="btn btn-gold" id="rm-draft">Gerar rascunho</button>
+          </div>
+          <p class="muted small" style="margin:0">O rascunho entra na lista acima. De lá você visualiza, edita e publica. O cliente só vê depois que você publica.</p>
+        </form>
+        <div id="rm-preview-box" class="card report-preview"><p class="muted center" style="margin:40px 0">Escolha o cliente e o mês e clique em <strong>Pré-visualizar</strong>.</p></div>
+      </div>
+    </details>`;
 
   const form = () => ({ client_id: $('#rm-client', el).value, month: $('#rm-month', el).value, comment: $('#rm-comment', el).value.trim() });
   const valid = (f) => {
@@ -329,35 +583,26 @@ export async function renderMonthlyReport(el) {
     box.innerHTML = '<div class="spinner" style="margin:40px auto"></div>';
     try {
       const res = await callFunction('relatorio-mensal', { action: 'preview', client_id: f.client_id, month: f.month, siteUrl: ctx.SITE_URL });
-      box.innerHTML = reportHTML(res.data, f.comment, ctx.clientName(f.client_id));
+      box.innerHTML = reportHTML(res.data, f.comment || res.data.auto_conclusion, ctx.clientName(f.client_id));
       drawReportChart(res.data);
     } catch (err) { box.innerHTML = `<p class="muted center">${esc(err.message)}</p>`; }
   };
-  const save = async (publish, btn) => {
+  const save = async (btn) => {
     const f = form(); if (!valid(f)) return;
-    if (publish) {
-      const ok = await confirmModal({
-        title: 'Publicar e enviar?',
-        text: `O relatório de <strong>${esc(monthLabel(f.month))}</strong> vai aparecer para <strong>${esc(ctx.clientName(f.client_id))}</strong> e será enviado por e-mail.`,
-        confirmLabel: 'Publicar e enviar', kind: 'gold',
-      });
-      if (!ok) return;
-    }
     await busy(btn, async () => {
       try {
-        const res = await callFunction('relatorio-mensal', { action: 'salvar', publish, ...f, siteUrl: ctx.SITE_URL });
-        if (!publish) toast('Rascunho salvo.');
-        else if (res.emailed) toast('Relatório publicado e enviado por e-mail!');
-        else if (res.email_updates === false) toast('Relatório publicado. O cliente desligou os e-mails informativos, então ele verá só no portal.', 'info');
-        else toast('Relatório publicado. O e-mail não pôde ser enviado agora.', 'info');
-        loadList();
+        await callFunction('relatorio-mensal', { action: 'salvar', publish: false, ...f, comment: f.comment || null, siteUrl: ctx.SITE_URL });
+        toast('Rascunho gerado. Ele está na lista acima.');
+        $('#rm-filter', el).value = 'rascunho';
+        await loadList();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       } catch (err) { toast(err.message, 'error'); }
     });
   };
 
   $('#rm-preview', el).addEventListener('click', preview);
-  $('#rm-draft', el).addEventListener('click', (e) => save(false, e.currentTarget));
-  $('#rm-form', el).addEventListener('submit', (e) => { e.preventDefault(); save(true, $('#rm-publish', el)); });
+  $('#rm-draft', el).addEventListener('click', (e) => save(e.currentTarget));
+  $('#rm-form', el).addEventListener('submit', (e) => e.preventDefault());
   $('#rm-filter', el).addEventListener('change', loadList);
 
   async function loadList() {
@@ -367,40 +612,25 @@ export async function renderMonthlyReport(el) {
     if (f) q = q.eq('status', f);
     const { data, error } = await q;
     if (error) { box.innerHTML = ctx.emptyCard('chart', 'Não foi possível carregar os relatórios.'); return; }
-    if (!data?.length) { box.innerHTML = ctx.emptyCard('chart', 'Nenhum relatório gerado ainda.'); return; }
+    if (!data?.length) {
+      box.innerHTML = ctx.emptyCard('chart', f === 'rascunho' ? 'Nenhum relatório esperando revisão. Tudo publicado!' : 'Nenhum relatório gerado ainda.');
+      return;
+    }
     box.innerHTML = data.map((r, i) => `
       <div class="card row">
         <div class="stat-icon gold sm">${ctx.icon('chart')}</div>
         <div class="row-main">
           <h4>${esc(ctx.clientName(r.client_id))} · ${esc(r.data?.label || r.title)}</h4>
-          <p><span class="badge ${r.status === 'publicado' ? 'admin' : 'owner'}">${r.status === 'publicado' ? 'Publicado' : 'Rascunho'}</span>
+          <p><span class="badge ${r.status === 'publicado' ? 'badge-ok' : 'badge-gold'}">${r.status === 'publicado' ? 'Publicado' : 'Rascunho: revise e publique'}</span>
             ${r.emailed_at ? ` · e-mail enviado em ${ctx.fmtDate(r.emailed_at)}` : ''}</p>
         </div>
         <div class="row-actions">
-          <button type="button" class="icon-btn cyan" data-open="${i}" title="Ver" aria-label="Ver">${ctx.icon('link')}</button>
-          <button type="button" class="icon-btn cyan" data-edit="${i}" title="Editar" aria-label="Editar">${ctx.icon('edit')}</button>
-          ${r.status !== 'publicado' ? `<button type="button" class="icon-btn gold" data-pub="${i}" title="Publicar e enviar" aria-label="Publicar e enviar">${ctx.icon('upload')}</button>` : ''}
+          <button type="button" class="btn btn-ghost btn-sm" data-edit="${i}">${ctx.icon('edit')} Editar</button>
+          <button type="button" class="btn btn-primary btn-sm" data-open="${i}">Visualizar</button>
         </div>
       </div>`).join('');
     $$('[data-open]', box).forEach((b) => b.addEventListener('click', () => showGeneratedReport(data[+b.dataset.open])));
-    $$('[data-edit]', box).forEach((b) => b.addEventListener('click', () => {
-      const r = data[+b.dataset.edit];
-      $('#rm-client', el).value = r.client_id;
-      $('#rm-month', el).value = r.period_month.slice(0, 7);
-      $('#rm-comment', el).value = r.comment || '';
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      preview();
-    }));
-    $$('[data-pub]', box).forEach((b) => b.addEventListener('click', async () => {
-      const r = data[+b.dataset.pub];
-      const ok = await confirmModal({ title: 'Publicar e enviar?', text: `O relatório de <strong>${esc(r.data?.label || '')}</strong> vai para <strong>${esc(ctx.clientName(r.client_id))}</strong>.`, confirmLabel: 'Publicar e enviar', kind: 'gold' });
-      if (!ok) return;
-      try {
-        const res = await callFunction('relatorio-mensal', { action: 'publicar', report_id: r.id, siteUrl: ctx.SITE_URL });
-        toast(res.emailed ? 'Publicado e enviado por e-mail!' : 'Publicado.');
-        loadList();
-      } catch (err) { toast(err.message, 'error'); }
-    }));
+    $$('[data-edit]', box).forEach((b) => b.addEventListener('click', () => openReportEditor(data[+b.dataset.edit])));
   }
   loadList();
 }

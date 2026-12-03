@@ -1092,7 +1092,7 @@ async function renderReports(el) {
     return `
       <div class="card row">
         <div class="stat-icon gold">${icon('chart')}</div>
-        <div class="row-main"><h4>${esc(r.title)}</h4><p>${fmtDay(r.report_date)}${isStaff() ? ' · ' + esc(clientName(r.client_id)) : ''}</p></div>
+        <div class="row-main"><h4>${esc(r.title)}</h4><p>${fmtDay(r.report_date)}${isStaff() ? ' · ' + esc(clientName(r.client_id)) : ''}</p>${isStaff() && r.status === 'rascunho' ? '<span class="badge badge-gold">Rascunho: revise e publique</span>' : ''}</div>
         <button type="button" class="btn btn-primary btn-sm" data-list="${list}" data-i="${i}">Visualizar</button>
       </div>`;
   }
