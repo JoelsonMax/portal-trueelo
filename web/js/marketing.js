@@ -8,7 +8,7 @@ let ctx;
 export function setupMarketing(context) { ctx = context; }
 
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-const SOURCE_LABEL = { meta: 'Meta Ads (Facebook e Instagram)', google_ads: 'Google Ads', ga4: 'Google Analytics (site)' };
+const SOURCE_LABEL = { meta: 'Meta Ads (Facebook e Instagram)', google_ads: 'Google Ads', ga4: 'Google Analytics (site)', saldo: 'Saldo da Meta' };
 const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const int = (n) => Math.round(Number(n || 0)).toLocaleString('pt-BR');
 const dec = (n, d = 2) => Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });

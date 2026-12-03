@@ -13,6 +13,12 @@
 //  ("Google Ads API Overview" no Cloud Console). Se houver token salvo, ele é
 //  enviado por compatibilidade; se não houver, a chamada segue sem ele.
 // Versões das APIs (tabela settings, opcionais): int_meta_api_version, int_google_ads_api_version
+//
+// Saldo da Meta (desde 03/12/2026): junto com os números, lê o saldo pré-pago da
+// conta de anúncio e grava em ad_balance. Na execução agendada (6h10), manda pelo
+// Brevo (BREVO_API_KEY) o aviso de "saldo acabando" e os lembretes periódicos que
+// cada cliente escolheu em Minha conta → Avisos de saldo. Erro no saldo não
+// marca a sincronização como falha: os números continuam valendo.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -106,6 +112,9 @@ Deno.serve(async (req) => {
         await upsert(admin, rows);
         s.meta = `ok (${rows.length} dias)`;
       } catch (e) { s.meta = `erro: ${(e as Error).message}`; allOk = false; }
+      try {
+        if (secrets.meta_api_token) s.saldo = await syncBalance(admin, c.client_id, c.meta_ad_account_id, secrets.meta_api_token, metaVersion);
+      } catch (e) { s.saldo = `erro: ${(e as Error).message}`; }
     }
 
     if (c.google_ads_customer_id) {
@@ -127,8 +136,15 @@ Deno.serve(async (req) => {
     }
   }
 
+  // Avisos de saldo: só na execução agendada (de manhã), nunca no botão "Sincronizar agora"
+  let avisosSaldo: number | string = 0;
+  if (trigger === "agendado") {
+    try { avisosSaldo = await balanceEmails(admin, onlyClient); }
+    catch (e) { avisosSaldo = `erro: ${(e as Error).message}`; console.error("avisos de saldo", e); }
+  }
+
   if (run?.id) {
-    await admin.from("sync_runs").update({ finished_at: new Date().toISOString(), ok: allOk, summary: { range, clients: summary } }).eq("id", run.id);
+    await admin.from("sync_runs").update({ finished_at: new Date().toISOString(), ok: allOk, summary: { range, clients: summary, avisos_saldo: avisosSaldo } }).eq("id", run.id);
   }
   return json({ ok: allOk, range, clients: summary });
 });
@@ -280,4 +296,165 @@ async function fetchGa4(clientId: string, propertyId: string, token: string, ran
       sessions: v[0] ?? 0, users: v[1] ?? 0, pageviews: v[2] ?? 0, conversions: v[3] ?? 0,
     } as Row;
   });
+}
+
+// ---------------------------------------------------------------------
+// Saldo da conta de anúncio da Meta
+// ---------------------------------------------------------------------
+const LOW_DAYS = 3;
+const DEFAULT_SITE = "https://portal.trueelo.com.br/";
+
+// "Saldo disponível (R$1.234,56 BRL)" / "Available balance (R$1,234.56 BRL)" → 1234.56
+function parseMoney(text: string): number | null {
+  const m = String(text ?? "").match(/(\d{1,3}(?:[.,\s]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/);
+  if (!m) return null;
+  let t = m[1].replace(/\s/g, "");
+  const lastSep = Math.max(t.lastIndexOf(","), t.lastIndexOf("."));
+  if (lastSep >= 0 && t.length - lastSep - 1 <= 2) {
+    t = t.slice(0, lastSep).replace(/[.,]/g, "") + "." + t.slice(lastSep + 1);
+  } else {
+    t = t.replace(/[.,]/g, "");
+  }
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
+async function graphGet(url: string) {
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data?.error?.message ?? `HTTP ${res.status}`);
+  return data;
+}
+
+async function syncBalance(admin: any, clientId: string, accountId: string, token: string, version: string): Promise<string> {
+  const act = accountId.trim().startsWith("act_") ? accountId.trim() : `act_${accountId.trim().replace(/\D/g, "")}`;
+  const base = `https://graph.facebook.com/${version}/${act}?access_token=${encodeURIComponent(token)}&fields=`;
+  let acc: any;
+  try {
+    acc = await graphGet(base + "currency,account_status,is_prepay_account,funding_source_details");
+  } catch {
+    // sem permissão para a forma de pagamento: lê pelo menos se a conta é pré-paga
+    acc = await graphGet(base + "currency,account_status,is_prepay_account");
+  }
+  const isPrepay = acc.is_prepay_account === true;
+  const display = String(acc.funding_source_details?.display_string ?? "");
+  // Só confia no número quando a forma de pagamento é o saldo pré-pago (texto com "saldo"/"balance")
+  const balance = isPrepay && /saldo|balance|fundos|funds/i.test(display) ? parseMoney(display) : null;
+
+  // média de gasto por dia nos últimos 7 dias completos (Meta)
+  const today = new Date();
+  const from = isoDay(new Date(today.getTime() - 7 * 86400000));
+  const to = isoDay(new Date(today.getTime() - 86400000));
+  const { data: last } = await admin.from("campaign_metrics_daily").select("spend")
+    .eq("client_id", clientId).eq("source", "meta").gte("day", from).lte("day", to);
+  const spent7 = (last ?? []).reduce((a: number, r: any) => a + num(r.spend), 0);
+  const avg = Math.round((spent7 / 7) * 100) / 100;
+  const daysLeft = balance !== null && avg > 0 ? Math.round((balance / avg) * 10) / 10 : null;
+
+  const { error } = await admin.from("ad_balance").upsert({
+    client_id: clientId, is_prepay: isPrepay, balance, currency: acc.currency ?? null,
+    avg_daily_spend: avg, days_left: daysLeft, account_status: acc.account_status ?? null,
+    fetched_at: new Date().toISOString(),
+  }, { onConflict: "client_id" });
+  if (error) throw new Error("Falha ao gravar o saldo: " + error.message);
+
+  if (!isPrepay) return "conta paga no cartão (sem saldo pré-pago)";
+  if (balance === null) return "pré-paga, mas a Meta não informou o saldo";
+  return `R$ ${balance.toFixed(2).replace(".", ",")}` + (daysLeft !== null ? ` (dura ~${daysLeft} dias)` : "");
+}
+
+const brlTxt = (v: number) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const escHtml = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+const FREQ_DAYS: Record<string, number> = { semanal: 7, quinzenal: 15, mensal: 30 };
+
+async function sendBrevo(to: { email: string; name?: string }, subject: string, html: string) {
+  const apiKey = Deno.env.get("BREVO_API_KEY");
+  if (!apiKey) return false;
+  const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: { "api-key": apiKey, "Content-Type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      sender: { email: Deno.env.get("BREVO_SENDER_EMAIL") || "agenciatrueelo@gmail.com", name: Deno.env.get("BREVO_SENDER_NAME") ?? "True Elo" },
+      to: [to], subject, htmlContent: html,
+    }),
+  });
+  if (!res.ok) console.error("brevo", res.status, await res.text());
+  return res.ok;
+}
+
+function balanceEmail(kind: "low" | "reminder", name: string, balance: number, daysLeft: number | null, site: string) {
+  const low = kind === "low";
+  const daysTxt = daysLeft === null ? "" : daysLeft < 1 ? "menos de 1 dia" : `cerca de ${Math.floor(daysLeft)} ${Math.floor(daysLeft) === 1 ? "dia" : "dias"}`;
+  const title = low ? "Seu saldo de anúncios está acabando" : "Lembrete: saldo dos seus anúncios";
+  const lead = balance <= 1
+    ? "Seu saldo zerou. Enquanto não houver saldo, os anúncios ficam parados."
+    : daysTxt ? `No ritmo atual, dá para ${daysTxt} de anúncios.${low ? " Quando o saldo zera, os anúncios param de aparecer." : ""}` : "";
+  return `
+  <div style="font-family:Arial,Helvetica,sans-serif;background:#00001b;padding:32px 16px">
+    <div style="max-width:560px;margin:0 auto;background:#060b3a;border-radius:14px;padding:28px;color:#f1f4fa">
+      <p style="margin:0 0 18px;font-size:22px;font-weight:bold"><span style="color:#389cb6">True</span><span style="color:#c0904d">Elo</span></p>
+      <h2 style="margin:0 0 12px;font-size:20px;color:#fff">${title}</h2>
+      <p style="margin:0 0 6px;line-height:1.6;color:#cdd3e3">Olá, ${escHtml(name)}! O saldo da sua conta de anúncios no Facebook e Instagram está em:</p>
+      <p style="margin:6px 0;font-size:30px;font-weight:bold;color:${low ? "#fbbf24" : "#4fc3df"}">${brlTxt(balance)}</p>
+      ${lead ? `<p style="margin:0 0 8px;line-height:1.6;color:#9aa3bd">${lead}</p>` : ""}
+      <p style="margin:22px 0;text-align:center"><a href="${escHtml(site)}#adicionar-saldo" style="display:inline-block;background:#389cb6;color:#fff;padding:13px 26px;border-radius:10px;text-decoration:none;font-weight:bold">Adicionar saldo</a></p>
+      <p style="margin:0 0 18px;font-size:13px;line-height:1.6;color:#9aa3bd">O botão abre o seu portal com o passo a passo. O pagamento (PIX ou boleto) é feito na página oficial da Meta. Dúvidas? Responda este e-mail ou chame a True Elo no WhatsApp (83) 98604-5199.</p>
+      <p style="margin:0;line-height:1.6">Um abraço,<br><strong>Equipe True Elo</strong></p>
+      <p style="margin:24px 0 0;font-size:12px;color:#6b7391;line-height:1.6">Você recebe este aviso porque é cliente da True Elo. <a href="${escHtml(site)}#avisos" style="color:#6b7391">Mudar ou desligar os avisos de saldo</a>.</p>
+    </div>
+  </div>`;
+}
+
+async function balanceEmails(admin: any, onlyClient: string | null): Promise<number> {
+  const site = Deno.env.get("SITE_URL") || DEFAULT_SITE;
+  let q = admin.from("ad_balance").select("client_id, is_prepay, balance, days_left, avg_daily_spend, low_alert_sent_at, reminder_sent_at");
+  if (onlyClient) q = q.eq("client_id", onlyClient);
+  const { data: rows } = await q;
+  const list = (rows ?? []).filter((r: any) => r.is_prepay && r.balance !== null);
+  if (!list.length) return 0;
+  const { data: people } = await admin.from("profiles").select("id, name, email, role, balance_alert, balance_reminder")
+    .in("id", list.map((r: any) => r.client_id));
+  const byId = Object.fromEntries((people ?? []).map((p: any) => [p.id, p]));
+  const { data: owner } = await admin.from("profiles").select("name, email").eq("role", "proprietario").maybeSingle();
+  const agencyTo = Deno.env.get("NOTIFY_EMAIL") || owner?.email;
+  const now = Date.now();
+  let sent = 0;
+
+  for (const r of list) {
+    const p = byId[r.client_id];
+    if (!p || p.role !== "usuario" || !p.email) continue;
+    const balance = num(r.balance);
+    const days = r.days_left === null ? null : num(r.days_left);
+    const spending = num(r.avg_daily_spend) > 0;
+    const low = (spending && days !== null && days <= LOW_DAYS) || (balance <= 1 && spending);
+
+    let alerted = false;
+    if (low && !r.low_alert_sent_at) {
+      alerted = true;
+      if (p.balance_alert !== false && await sendBrevo({ email: p.email, name: p.name }, "Seu saldo de anúncios está acabando", balanceEmail("low", p.name || "cliente", balance, days, site))) sent++;
+      if (agencyTo) {
+        await sendBrevo({ email: agencyTo }, `Saldo baixo: ${p.name || p.email} (${brlTxt(balance)})`, `
+          <div style="font-family:Arial,Helvetica,sans-serif;line-height:1.6">
+            <p>O saldo da Meta de <strong>${escHtml(p.name || p.email)}</strong> está em <strong>${brlTxt(balance)}</strong>${days !== null ? ` (dura cerca de ${days} dias no ritmo atual)` : ""}.</p>
+            <p>${p.balance_alert !== false ? "O cliente também recebeu o aviso por e-mail." : "O cliente <strong>desligou</strong> os avisos de saldo: vale avisar pelo WhatsApp."}</p>
+            <p><a href="${escHtml(site)}">Abrir o portal</a></p>
+          </div>`);
+      }
+      await admin.from("ad_balance").update({ low_alert_sent_at: new Date().toISOString() }).eq("client_id", r.client_id);
+    } else if (!low && r.low_alert_sent_at) {
+      // saldo voltou: o próximo aviso pode sair quando ele cair de novo
+      await admin.from("ad_balance").update({ low_alert_sent_at: null }).eq("client_id", r.client_id);
+    }
+
+    const every = FREQ_DAYS[p.balance_reminder];
+    if (every && !alerted) {
+      const last = r.reminder_sent_at ? new Date(r.reminder_sent_at).getTime() : 0;
+      // margem de 6 horas para o horário da sincronização variar um pouco
+      if (!last || now - last >= every * 86400000 - 6 * 3600000) {
+        if (await sendBrevo({ email: p.email, name: p.name }, `Saldo dos seus anúncios: ${brlTxt(balance)}`, balanceEmail("reminder", p.name || "cliente", balance, days, site))) sent++;
+        await admin.from("ad_balance").update({ reminder_sent_at: new Date().toISOString() }).eq("client_id", r.client_id);
+      }
+    }
+  }
+  return sent;
 }

@@ -6,6 +6,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY, WHATSAPP_NUMBER } from './config.js';
 import { setupMarketing, renderPerformance, renderMonthlyReport, renderClientAccounts, renderIntegrations, showGeneratedReport } from './marketing.js';
+import { setupSaldo, renderBalanceCard, balancePrefsCard, bindBalancePrefs } from './saldo.js';
 import { initTracking, track, openCookiePreferences, consentStatus, setTrackingPaused } from './tracking.js';
 
 // Lê o endereço ANTES do Supabase limpar, para saber se a pessoa chegou
@@ -82,6 +83,10 @@ function clearUrlHash() {
 }
 
 const ICONS = {
+  wallet: '<path d="M3 7a2 2 0 012-2h13a1 1 0 011 1v2M3 7v10a2 2 0 002 2h14a1 1 0 001-1v-3M3 7h16a1 1 0 011 1v3m0 4h-4a2 2 0 010-4h4m0 4v-4"/>',
+  receipt: '<path d="M9 14l2 2 4-4M6 3h12a1 1 0 011 1v17l-3-2-2 2-2-2-2 2-2-2-3 2V4a1 1 0 011-1z"/>',
+  alert: '<path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>',
+  lock: '<path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>',
   eye: '<path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>',
   phone: '<path d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>',
   home: '<path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>',
@@ -202,7 +207,7 @@ function showPasswordScreen(mode) {
 async function enterApp() {
   const { data: profile, error } = await sb
     .from('profiles')
-    .select('id, name, email, phone, role, created_at, last_login, email_updates')
+    .select('id, name, email, phone, role, created_at, last_login, email_updates, balance_alert, balance_reminder')
     .eq('id', state.session.user.id)
     .single();
 
@@ -385,7 +390,12 @@ function sectionFromHash() {
     history.replaceState(null, '', window.location.pathname);
     return 'integracoes';
   }
-  const map = { emails: 'conta', relatorios: 'relatorios', 'relatorio-mensal': 'relatorio-mensal', desempenho: 'desempenho', solicitacoes: 'solicitacoes', integracoes: 'integracoes', 'contas-de-anuncio': 'contas-clientes' };
+  if (h === 'adicionar-saldo' || h === 'comprovantes') {
+    saldoCtx.pendingPayAction = h === 'adicionar-saldo' ? 'add' : 'receipts';
+    history.replaceState(null, '', window.location.pathname);
+    return 'inicio';
+  }
+  const map = { avisos: 'conta', emails: 'conta', relatorios: 'relatorios', 'relatorio-mensal': 'relatorio-mensal', desempenho: 'desempenho', solicitacoes: 'solicitacoes', integracoes: 'integracoes', 'contas-de-anuncio': 'contas-clientes' };
   const target = map[h];
   const item = MENU.find((m) => m.id === target);
   return target && item && myLevel() >= item.min ? target : 'inicio';
@@ -461,7 +471,9 @@ function renderAccount(el) {
         <p class="muted small" style="margin:12px 0 0">E-mails de segurança e de acesso, como convite, redefinição de senha e avisos de alteração na conta, continuam chegando sempre, para proteger sua conta.</p>
         ${consentStatus() !== null || Object.values(state.integrations || {}).some(Boolean) ? `<button type="button" class="btn-link" id="btn-cookies" style="padding:0;margin-top:12px">Preferências de cookies</button>` : ''}
       </div>
+      ${isClient() ? balancePrefsCard() : ''}
     </div>`;
+  bindBalancePrefs(el);
 
   $('#btn-cookies', el)?.addEventListener('click', () => { if (!previewBlocked()) openCookiePreferences(); });
 
@@ -812,6 +824,7 @@ async function renderHome(el) {
         <p class="muted">Bem-vindo ao seu portal exclusivo. Acompanhe seus projetos e documentos em um só lugar.</p>
       </div>
     </div>
+    ${isClient() ? '<div id="home-balance" class="card pay-card"><div class="spinner" style="margin:0 auto"></div></div>' : ''}
     <div class="grid grid-3" id="home-stats">
       ${['cyan', 'gold', 'green'].map((c) => `<div class="card stat"><div class="stat-icon ${c}"></div><div><strong>…</strong></div></div>`).join('')}
     </div>
@@ -819,6 +832,7 @@ async function renderHome(el) {
       <h3>Atividade recente</h3>
       <div id="home-activity" class="list" style="margin-top:12px"><p class="muted">Carregando…</p></div>
     </div>`;
+  if (isClient()) renderBalanceCard($('#home-balance', el), p.id);
 
   try {
     const mine = (q) => (isClient() ? q.eq('client_id', p.id) : q);
@@ -1628,7 +1642,7 @@ function previewBlocked() {
 async function startPreview(clientId) {
   if (!canPreview()) { toast('Só o Proprietário e os Administradores podem ver o portal como cliente.', 'error'); return false; }
   const { data: client, error } = await sb.from('profiles')
-    .select('id, name, email, phone, role, created_at, last_login, email_updates')
+    .select('id, name, email, phone, role, created_at, last_login, email_updates, balance_alert, balance_reminder')
     .eq('id', clientId).eq('role', 'usuario').maybeSingle();
   if (error || !client) { toast('Cliente não encontrado.', 'error'); return false; }
   state.preview = { real: realProfile(), client };
@@ -1732,6 +1746,12 @@ setupMarketing({
   loadClients, clientName, clientSelect, isStaff, isClient, myLevel, emptyCard, withName,
   fmtDate, fmtDateTime, fmtDay, callFunction, go, track,
 });
+
+const saldoCtx = {
+  sb, state, $, $$, esc, toast, icon, openModal, closeModal, whatsappLink, track, go, fmtDateTime, previewBlocked,
+  pendingPayAction: null,
+};
+setupSaldo(saldoCtx);
 
 boot().catch((err) => {
   console.error(err);
