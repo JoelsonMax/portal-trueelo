@@ -20,7 +20,7 @@ const esc = (v: unknown) =>
 
 async function sendEmail(to: { email: string; name?: string }, subject: string, html: string) {
   const apiKey = Deno.env.get("BREVO_API_KEY");
-  const sender = Deno.env.get("BREVO_SENDER_EMAIL") || "agenciatrueelo@gmail.com"; // remetente verificado no Brevo
+  const sender = Deno.env.get("BREVO_SENDER_EMAIL") || "contato@trueelo.com.br"; // remetente verificado no Brevo
   if (!apiKey || !sender) return false;
   const res = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",

@@ -374,7 +374,7 @@ async function sendBrevo(to: { email: string; name?: string }, subject: string, 
     method: "POST",
     headers: { "api-key": apiKey, "Content-Type": "application/json", accept: "application/json" },
     body: JSON.stringify({
-      sender: { email: Deno.env.get("BREVO_SENDER_EMAIL") || "agenciatrueelo@gmail.com", name: Deno.env.get("BREVO_SENDER_NAME") ?? "True Elo" },
+      sender: { email: Deno.env.get("BREVO_SENDER_EMAIL") || "contato@trueelo.com.br", name: Deno.env.get("BREVO_SENDER_NAME") ?? "True Elo" },
       to: [to], subject, htmlContent: html,
     }),
   });
