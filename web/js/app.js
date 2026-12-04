@@ -148,11 +148,75 @@ function renderLogos() {
 }
 
 // ---------------------------------------------------------------------
+// Botão "Instalar o app" (tela de login)
+// Aparece só quando o portal está aberto no navegador; nunca dentro do app instalado.
+// Android/computador (Chrome, Edge, Samsung): usa a instalação do próprio navegador.
+// iPhone/iPad (Safari): mostra o passo a passo "Compartilhar → Adicionar à Tela de Início".
+// ---------------------------------------------------------------------
+let deferredInstall = null;
+const isInstalledApp = () =>
+  window.matchMedia('(display-mode: standalone)').matches ||
+  window.matchMedia('(display-mode: fullscreen)').matches ||
+  window.matchMedia('(display-mode: minimal-ui)').matches ||
+  window.navigator.standalone === true ||
+  document.referrer.startsWith('android-app://');
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function setupInstallButton() {
+  const btn = document.getElementById('btn-install-app');
+  if (!btn) return;
+  const showBtn = (on) => btn.classList.toggle('hidden', !on || isInstalledApp());
+  if (isInstalledApp()) { showBtn(false); return; }
+  if (isIOS()) showBtn(true); // no iPhone não existe aviso automático: mostramos o passo a passo
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstall = e;
+    showBtn(true);
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstall = null;
+    showBtn(false);
+    toast('App True Elo instalado! Procure o ícone na tela do seu celular.', 'ok');
+    track('InstallApp');
+  });
+  window.matchMedia('(display-mode: standalone)').addEventListener?.('change', () => showBtn(false));
+  btn.addEventListener('click', async () => {
+    if (deferredInstall) {
+      deferredInstall.prompt();
+      const { outcome } = await deferredInstall.userChoice.catch(() => ({ outcome: 'dismissed' }));
+      if (outcome === 'accepted') showBtn(false);
+      deferredInstall = null;
+      return;
+    }
+    if (isIOS()) { showIOSInstallSteps(); return; }
+    openModal(`
+      <h3>Instalar o app True Elo</h3>
+      <p>No menu do seu navegador (os três pontinhos), toque em <b>“Instalar app”</b> ou <b>“Adicionar à tela inicial”</b>.</p>
+      <div class="modal-actions"><button type="button" class="btn btn-primary" data-close>Entendi</button></div>`);
+  });
+}
+
+function showIOSInstallSteps() {
+  const share = '<svg viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>';
+  const plus = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/></svg>';
+  openModal(`
+    <h3>Instalar o app True Elo no iPhone</h3>
+    <p class="muted small">Leva 10 segundos. Use o <b>Safari</b>.</p>
+    <ol class="install-steps">
+      <li>Toque no botão <b>Compartilhar</b> ${share} na barra do Safari.</li>
+      <li>Role e toque em <b>Adicionar à Tela de Início</b> ${plus}.</li>
+      <li>Toque em <b>Adicionar</b>. O ícone da True Elo aparece na tela do seu iPhone.</li>
+    </ol>
+    <div class="modal-actions"><button type="button" class="btn btn-primary" data-close>Entendi</button></div>`);
+}
+
+// ---------------------------------------------------------------------
 // Início do app
 // ---------------------------------------------------------------------
 async function boot() {
   bindStaticEvents();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  setupInstallButton();
 
   if (SUPABASE_URL.includes('SEU-PROJETO')) {
     show('screen-login');
