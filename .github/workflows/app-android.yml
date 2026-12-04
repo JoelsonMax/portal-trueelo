@@ -30,16 +30,43 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then echo "Falta o segredo ANDROID_KEYSTORE_BASE64"; exit 1; fi
-          CLEAN=$(printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n\t')
-          echo "Tamanho do texto da chave: ${#CLEAN} caracteres (esperado: 3600)"
-          printf '%s' "$CLEAN" | base64 -d > "$RUNNER_TEMP/trueelo-app.jks"
-          keytool -list -keystore "$RUNNER_TEMP/trueelo-app.jks" -storepass "$KEYSTORE_PASSWORD" -alias trueelo > /dev/null \
-            && echo "Chave e senha conferem" || { echo "A senha não confere com a chave"; exit 1; }
+          # O texto colado pode vir com espaços ou palavras a mais; pega só o trecho da chave (3600 caracteres).
+          python3 - <<'PY'
+          import base64, os, re
+          raw = re.sub(r"\s+", "", os.environ["KEYSTORE_BASE64"])
+          print("Tamanho do texto colado:", len(raw))
+          out = os.path.join(os.environ["RUNNER_TEMP"], "trueelo-app.jks")
+          for m in re.finditer("MII", raw):
+              cand = raw[m.start():m.start() + 3600]
+              if len(cand) == 3600 and cand.endswith("=="):
+                  try:
+                      open(out, "wb").write(base64.b64decode(cand, validate=True)); print("Chave encontrada"); break
+                  except Exception:
+                      pass
+          else:
+              raise SystemExit("Não encontrei a chave no texto colado")
+          PY
+          # Confere a senha (também tolera espaços ou texto a mais) e guarda a senha limpa para a compilação.
+          python3 - <<'PY'
+          import os, re, subprocess
+          ks = os.path.join(os.environ["RUNNER_TEMP"], "trueelo-app.jks")
+          raw = os.environ.get("KEYSTORE_PASSWORD", "")
+          cands = [raw.strip()] + [m.group(0)[i:i + 32] for m in re.finditer(r"[A-Za-z0-9_-]{32,}", raw) for i in range(len(m.group(0)) - 31)]
+          for pw in cands:
+              r = subprocess.run(["keytool", "-list", "-keystore", ks, "-storepass", pw, "-alias", "trueelo"], capture_output=True)
+              if r.returncode == 0:
+                  print("Chave e senha conferem")
+                  print(f"::add-mask::{pw}")
+                  open(os.environ["GITHUB_ENV"], "a").write(f"CLEAN_KEYSTORE_PASSWORD={pw}\n")
+                  break
+          else:
+              raise SystemExit("A senha não confere com a chave")
+          PY
       - name: Compilar
         working-directory: android
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/trueelo-app.jks
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ env.CLEAN_KEYSTORE_PASSWORD }}
           KEY_ALIAS: trueelo
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: 1.0.${{ github.run_number }}
