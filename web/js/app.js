@@ -162,38 +162,91 @@ const isInstalledApp = () =>
   document.referrer.startsWith('android-app://');
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+const INSTALLED_FLAG = 'te_app_instalado';
+let apkInstalled = false; // o app .apk (pacote br.com.trueelo.portal) está instalado neste celular
+const flagGet = () => { try { return localStorage.getItem(INSTALLED_FLAG) === '1'; } catch { return false; } };
+const flagSet = (on) => { try { on ? localStorage.setItem(INSTALLED_FLAG, '1') : localStorage.removeItem(INSTALLED_FLAG); } catch { /* sem armazenamento */ } };
+
 function setupInstallButton() {
   const btn = document.getElementById('btn-install-app');
   if (!btn) return;
-  const showBtn = (on) => btn.classList.toggle('hidden', !on || isInstalledApp());
-  if (isInstalledApp()) { showBtn(false); return; }
-  if (isIOS()) showBtn(true); // no iPhone não existe aviso automático: mostramos o passo a passo
+  // Dentro do app instalado o botão nunca aparece.
+  if (isInstalledApp()) { btn.classList.add('hidden'); return; }
+
+  const title = btn.querySelector('.app-install-text b');
+  const sub = btn.querySelector('.app-install-text span');
+  const arrow = btn.querySelector('.app-install-arrow');
+  let mode = null; // 'install' | 'open' | 'ios'
+  const setMode = (m) => {
+    mode = m;
+    btn.classList.toggle('hidden', !m);
+    if (m === 'open') {
+      title.textContent = 'Abrir o app True Elo';
+      sub.textContent = 'O app já está instalado neste aparelho';
+      arrow.textContent = '↗';
+    } else if (m) {
+      title.textContent = 'Instalar o app True Elo';
+      sub.textContent = 'Acesse o portal direto da tela do seu celular';
+      arrow.textContent = '↓';
+    }
+  };
+
+  if (isIOS()) { setMode('ios'); } // o iPhone não informa se já foi instalado: sempre mostra o passo a passo
+  else if (flagGet()) setMode('open');
+
+  // O navegador só oferece a instalação quando o app NÃO está instalado.
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredInstall = e;
-    showBtn(true);
+    flagSet(false);
+    setMode('install');
   });
   window.addEventListener('appinstalled', () => {
     deferredInstall = null;
-    showBtn(false);
-    toast('App True Elo instalado! Procure o ícone na tela do seu celular.', 'ok');
+    flagSet(true);
+    setMode('open');
+    toast('App True Elo instalado! Procure o ícone na tela do seu aparelho.', 'ok');
     track('InstallApp');
   });
-  window.matchMedia('(display-mode: standalone)').addEventListener?.('change', () => showBtn(false));
+  // Android/computador: pergunta ao navegador se o app (pelo navegador ou o .apk) já está instalado.
+  if (!isIOS() && navigator.getInstalledRelatedApps) {
+    navigator.getInstalledRelatedApps().then((apps) => {
+      apkInstalled = (apps || []).some((a) => a.platform === 'play' && a.id === 'br.com.trueelo.portal');
+      if (apps && apps.length && mode !== 'install') { flagSet(true); setMode('open'); }
+    }).catch(() => {});
+  }
+
   btn.addEventListener('click', async () => {
-    if (deferredInstall) {
+    if (mode === 'install' && deferredInstall) {
       deferredInstall.prompt();
       const { outcome } = await deferredInstall.userChoice.catch(() => ({ outcome: 'dismissed' }));
-      if (outcome === 'accepted') showBtn(false);
       deferredInstall = null;
+      if (outcome === 'accepted') { flagSet(true); setMode('open'); }
       return;
     }
-    if (isIOS()) { showIOSInstallSteps(); return; }
-    openModal(`
-      <h3>Instalar o app True Elo</h3>
-      <p>No menu do seu navegador (os três pontinhos), toque em <b>“Instalar app”</b> ou <b>“Adicionar à tela inicial”</b>.</p>
-      <div class="modal-actions"><button type="button" class="btn btn-primary" data-close>Entendi</button></div>`);
+    if (mode === 'ios') { showIOSInstallSteps(); return; }
+    if (mode === 'open') { openInstalledApp(); return; }
   });
+}
+
+// Tenta abrir o app instalado. No Android, o app .apk abre direto; o app instalado pelo
+// navegador nem sempre pode ser aberto a partir de uma página, então mostramos onde ele está.
+function openInstalledApp() {
+  const android = /android/i.test(navigator.userAgent);
+  const help = () => openModal(`
+    <h3>O app True Elo já está instalado</h3>
+    <p>Procure o ícone da <b>True Elo</b> na tela inicial ${android ? 'do seu celular' : 'ou na lista de apps do seu computador'} e toque nele para abrir.</p>
+    <div class="modal-actions"><button type="button" class="btn btn-primary" data-close>Entendi</button></div>`);
+  if (android && apkInstalled) {
+    const url = 'intent://portal.trueelo.com.br/#Intent;scheme=https;package=br.com.trueelo.portal;end';
+    let left = false;
+    const onHide = () => { left = true; };
+    document.addEventListener('visibilitychange', onHide, { once: true });
+    window.location.href = url;
+    setTimeout(() => { document.removeEventListener('visibilitychange', onHide); if (!left && !document.hidden) help(); }, 1200);
+    return;
+  }
+  help();
 }
 
 function showIOSInstallSteps() {

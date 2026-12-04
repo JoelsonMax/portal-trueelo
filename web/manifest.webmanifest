@@ -9,8 +9,33 @@
   "background_color": "#00001B",
   "theme_color": "#00001B",
   "icons": [
-    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-  ]
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "/",
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "https://portal.trueelo.com.br/manifest.webmanifest"
+    },
+    {
+      "platform": "play",
+      "id": "br.com.trueelo.portal"
+    }
+  ],
+  "prefer_related_applications": false
 }
