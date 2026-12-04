@@ -1,0 +1,59 @@
+// App Android do Portal do Cliente True Elo (Trusted Web Activity).
+// Ele abre https://portal.trueelo.com.br/ em tela cheia; tudo o que muda no portal aparece no app sozinho.
+plugins { id 'com.android.application' }
+
+def portalHost = 'portal.trueelo.com.br'
+def portalUrl = 'https://portal.trueelo.com.br/'
+
+android {
+    namespace 'br.com.trueelo.portal'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'br.com.trueelo.portal'
+        minSdk 21
+        targetSdk 35
+        versionCode (System.getenv('VERSION_CODE') ?: '1') as int
+        versionName System.getenv('VERSION_NAME') ?: '1.0.0'
+
+        manifestPlaceholders = [
+            hostName       : portalHost,
+            launchUrl      : portalUrl,
+            appName        : 'True Elo',
+            launcherName   : 'True Elo',
+            themeColor     : '#00001B',
+            navColor       : '#00001B',
+            bgColor        : '#00001B',
+        ]
+        resValue 'string', 'asset_statements', """[{ \\"relation\\": [\\"delegate_permission/common.handle_all_urls\\"], \\"target\\": { \\"namespace\\": \\"web\\", \\"site\\": \\"https://${portalHost}\\" } }]"""
+    }
+
+    signingConfigs {
+        release {
+            // A chave fica guardada em segredo no GitHub (nunca no repositório).
+            def ks = System.getenv('KEYSTORE_FILE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS') ?: 'trueelo'
+                keyPassword System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv('KEYSTORE_FILE')) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}
