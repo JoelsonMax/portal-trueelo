@@ -559,3 +559,24 @@ body.phone-open { overflow: hidden; }
 .app-install-arrow { margin-left: auto; font-size: 1.1rem; color: var(--cyan-bright); }
 .install-steps { margin: 6px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; line-height: 1.5; }
 .install-steps svg { width: 18px; height: 18px; vertical-align: -3px; stroke: var(--cyan-bright); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Relatório no modo PDF (claro, igual à impressão) */
+.report-doc.pdf-mode { background: #fff; color: #111; padding: 18px; border-radius: 0; }
+.report-doc.pdf-mode, .report-doc.pdf-mode * { color: #111 !important; }
+.report-doc.pdf-mode .kpi, .report-doc.pdf-mode .chart-box, .report-doc.pdf-mode .creative-card, .report-doc.pdf-mode .report-comment { background: #fff !important; border-color: #ddd !important; box-shadow: none !important; }
+.report-doc.pdf-mode .kpi-change.up { color: #047857 !important; }
+.report-doc.pdf-mode .kpi-change.down { color: #b91c1c !important; }
+.report-doc.pdf-mode .brand .name .t { color: #2b7f96 !important; }
+.report-doc.pdf-mode .brand .name .e { color: #a8743a !important; }
+.report-doc.pdf-mode .data-table th, .report-doc.pdf-mode .data-table td { border-color: #ddd !important; }
+.report-doc.pdf-mode .creative-rank { color: #1a1408 !important; }
+.report-doc.pdf-mode .muted, .report-doc.pdf-mode .small { color: #555 !important; }
+.report-doc.pdf-mode { width: auto; max-width: 100%; box-sizing: border-box; overflow: hidden; }
+.report-doc.pdf-mode .report-head, .report-doc.pdf-mode .kpi-grid, .report-doc.pdf-mode .chart-box, .report-doc.pdf-mode .creative-grid { max-width: 100%; box-sizing: border-box; }
+.report-doc.pdf-mode .table-wrap { overflow: visible !important; }
+.report-doc.pdf-mode .data-table { width: 100%; font-size: 10.5px; table-layout: auto; }
+.report-doc.pdf-mode .data-table th, .report-doc.pdf-mode .data-table td { white-space: normal !important; padding: 5px 4px !important; }
+.report-doc.pdf-mode .creative-grid { grid-template-columns: repeat(3, 1fr) !important; gap: 10px; break-inside: avoid; page-break-inside: avoid; }
+.report-doc.pdf-mode .creative-img { aspect-ratio: 4 / 3; }
+.report-doc.pdf-mode .creative-body p { font-size: 10px; }
+.report-doc.pdf-mode .kpi-grid { grid-template-columns: repeat(3, 1fr) !important; }

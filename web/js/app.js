@@ -940,6 +940,7 @@ async function openItem(item) {
   if (item.kind === 'gerado') { showGeneratedReport(item); return; }
   track('ViewContent', { content_name: item.name || item.title || 'Documento' });
   if (item.url) { window.open(item.url, '_blank', 'noopener'); return; }
+  if (!item.storage_path) { toast('Este item não tem arquivo para abrir.', 'error'); return; }
   const win = window.open('', '_blank');
   const { data, error } = await sb.storage.from('documentos').createSignedUrl(item.storage_path, 300);
   if (error || !data?.signedUrl) {
@@ -1059,8 +1060,8 @@ async function renderHome(el) {
     $$('[data-open]', el).forEach((b) => b.addEventListener('click', () => go(b.dataset.open)));
 
     const activity = [
-      ...(recentDocs.data || []).map((d) => ({ ...d, kind: 'Documento', title: d.name, when: d.created_at, iconName: 'doc', color: 'cyan' })),
-      ...(recentReps.data || []).map((r) => ({ ...r, kind: 'Relatório', when: r.created_at, iconName: 'chart', color: 'gold' })),
+      ...(recentDocs.data || []).map((d) => ({ ...d, label: 'Documento', title: d.name, when: d.created_at, iconName: 'doc', color: 'cyan' })),
+      ...(recentReps.data || []).map((r) => ({ ...r, label: 'Relatório', when: r.created_at, iconName: 'chart', color: 'gold' })),
     ].sort((a, b) => b.when.localeCompare(a.when)).slice(0, 6);
 
     const box = $('#home-activity', el);
@@ -1070,7 +1071,7 @@ async function renderHome(el) {
         <div class="stat-icon ${a.color} sm">${icon(a.iconName)}</div>
         <div class="row-main">
           <h4>${esc(a.title)}</h4>
-          <p>${a.kind} adicionado em ${fmtDate(a.when)}${isStaff() ? ' · ' + esc(clientName(a.client_id)) : ''}</p>
+          <p>${a.label} adicionado em ${fmtDate(a.when)}${isStaff() ? ' · ' + esc(clientName(a.client_id)) : ''}</p>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" data-item="${i}">Abrir</button>
       </div>`).join('');

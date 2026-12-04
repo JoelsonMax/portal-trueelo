@@ -236,20 +236,80 @@ function staffBar(report, where) {
     </div>`;
 }
 
+// Baixa o relatório como arquivo PDF (visual claro, pronto para imprimir ou enviar).
+let pdfLib;
+function loadPdfLib() {
+  if (window.html2pdf) return Promise.resolve(window.html2pdf);
+  if (pdfLib) return pdfLib;
+  pdfLib = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'js/vendor/html2pdf.bundle.min.js';
+    s.onload = () => resolve(window.html2pdf);
+    s.onerror = () => { pdfLib = null; reject(new Error('Não foi possível carregar o gerador de PDF')); };
+    document.head.appendChild(s);
+  });
+  return pdfLib;
+}
+async function downloadReportPDF(report, btn) {
+  const doc = document.querySelector('#modal-card .report-doc');
+  if (!doc) return;
+  const label = (report.data?.label || 'Relatório').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-');
+  const who = ctx.isStaff() ? ctx.clientName(report.client_id) : (ctx.state.profile?.name || '');
+  const whoSlug = who.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const filename = `Relatorio-${label}${whoSlug ? '-' + whoSlug : ''}-True-Elo.pdf`;
+  const original = btn.innerHTML;
+  let holder = null;
+  btn.disabled = true; btn.textContent = 'Gerando PDF…';
+  try {
+    const html2pdf = await loadPdfLib();
+    // Cópia limpa do relatório, fora da janela que rola (o gráfico vira imagem)
+    holder = document.createElement('div');
+    holder.style.cssText = 'position:fixed;left:-10000px;top:0;width:718px;background:#fff;z-index:-1';
+    const copy = doc.cloneNode(true);
+    const srcCanvases = doc.querySelectorAll('canvas');
+    copy.querySelectorAll('canvas').forEach((c, i) => {
+      const img = document.createElement('img');
+      try { img.src = srcCanvases[i].toDataURL('image/png'); } catch { /* sem gráfico */ }
+      img.style.width = '100%';
+      c.replaceWith(img);
+    });
+    copy.classList.add('pdf-mode');
+    holder.appendChild(copy);
+    document.body.appendChild(holder);
+    await new Promise((r) => setTimeout(r, 80));
+    await html2pdf().set({
+      margin: [10, 10, 12, 10],
+      filename,
+      image: { type: 'jpeg', quality: 0.95 },
+      html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0 },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+      pagebreak: { mode: ['css', 'legacy'], avoid: ['.kpi', '.chart-box', '.creative-grid', '.report-comment', 'tr', 'h3'] },
+    }).from(copy).save();
+    if (!ctx.isStaff()) ctx.track('ViewContent', { content_name: 'PDF do relatório', content_category: 'relatorio' });
+  } catch (err) {
+    console.error(err);
+    ctx.toast('Não consegui gerar o PDF aqui. Vou abrir a opção de imprimir: escolha "Salvar como PDF".', 'error');
+    window.print();
+  } finally {
+    holder?.remove();
+    btn.disabled = false; btn.innerHTML = original;
+  }
+}
+
 // Abre um relatório gerado (cliente ou equipe)
 export function showGeneratedReport(report) {
   const { openModal, $, $$ } = ctx;
   const staff = canManageReports();
   openModal(`
     <div class="report-modal-actions no-print">
-      <button type="button" class="btn btn-ghost btn-sm" id="btn-print-report">${ctx.icon('download')} Salvar em PDF / imprimir</button>
+      <button type="button" class="btn btn-primary btn-sm" id="btn-print-report">${ctx.icon('download')} Baixar PDF</button>
       <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
     </div>
     ${staff ? staffBar(report, 'top') : ''}
     ${reportHTML(report.data, report.comment, ctx.isStaff() ? ctx.clientName(report.client_id) : '')}
     ${staff ? staffBar(report, 'bottom') : ''}`);
   $('#modal-card').classList.add('modal-wide');
-  $('#btn-print-report').addEventListener('click', () => window.print());
+  $('#btn-print-report').addEventListener('click', (e) => downloadReportPDF(report, e.currentTarget));
   if (staff) {
     $$('[data-report-edit]').forEach((b) => b.addEventListener('click', () => openReportEditor(report)));
     $$('[data-report-publish]').forEach((b) => b.addEventListener('click', () => publishReport(report)));
