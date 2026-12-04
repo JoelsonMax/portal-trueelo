@@ -1,6 +1,6 @@
 // Service worker mínimo: permite instalar o portal como aplicativo.
 // Não guarda dados dos clientes em cache — tudo vem sempre do servidor.
-const SHELL = 'trueelo-shell-v18';
+const SHELL = 'trueelo-shell-v19';
 const ASSETS = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/config.js', 'js/marketing.js', 'js/saldo.js', 'js/tracking.js', 'assets/logo-simbolo.png'];
 
 self.addEventListener('install', (e) => {
@@ -19,8 +19,9 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // "no-cache": sempre confere com o servidor se há versão nova (evita ficar até 10 min com a versão antiga).
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         const copy = res.clone();
         caches.open(SHELL).then((c) => c.put(e.request, copy));
