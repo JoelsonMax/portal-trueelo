@@ -27,9 +27,14 @@ jobs:
       - name: Chave de assinatura (segredo do GitHub)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then echo "Falta o segredo ANDROID_KEYSTORE_BASE64"; exit 1; fi
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/trueelo-app.jks"
+          CLEAN=$(printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n\t')
+          echo "Tamanho do texto da chave: ${#CLEAN} caracteres (esperado: 3600)"
+          printf '%s' "$CLEAN" | base64 -d > "$RUNNER_TEMP/trueelo-app.jks"
+          keytool -list -keystore "$RUNNER_TEMP/trueelo-app.jks" -storepass "$KEYSTORE_PASSWORD" -alias trueelo > /dev/null \
+            && echo "Chave e senha conferem" || { echo "A senha não confere com a chave"; exit 1; }
       - name: Compilar
         working-directory: android
         env:
