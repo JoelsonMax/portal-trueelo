@@ -84,7 +84,7 @@ export async function openApproval(id, onChange) {
     </div>
     <div class="plan-head">
       <span class="badge">${typeLabel(p.category)}</span>${approvalBadge(p.approval_status)}
-      <span class="muted small">${staff ? esc(ctx.clientName(p.client_id)) + ' · ' : ''}Enviado em ${fullDateTime(p.created_at)}${p.responded_at ? ` · Respondido em ${fullDateTime(p.responded_at)}` : ''}</span>
+      <span class="muted small">${staff ? esc(await clientNameFor(p, ev)) + ' · ' : ''}Enviado em ${fullDateTime(p.created_at)}${p.responded_at ? ` · Respondido em ${fullDateTime(p.responded_at)}` : ''}</span>
     </div>
     ${p.description ? `<p class="plan-desc">${esc(p.description).replace(/\n/g, '<br>')}</p>` : ''}
     ${viewer}
@@ -371,6 +371,17 @@ function removePasskey(id, then) {
   }));
 }
 
+// Nome do cliente sem depender da lista de clientes já estar carregada
+async function clientNameFor(p, events = []) {
+  if (ctx.state.profile?.id === p.client_id) return ctx.state.profile.name;
+  if (ctx.isStaff()) {
+    try { if (!ctx.state.clients) await ctx.loadClients(); } catch { /* usa o histórico abaixo */ }
+    const c = ctx.state.clients?.find((x) => x.id === p.client_id);
+    if (c) return c.name;
+  }
+  return (events || []).find((e) => e.actor_id === p.client_id)?.actor_name || 'Cliente';
+}
+
 // Comprovante em PDF: dados do planejamento + histórico com datas, IP e impressão digital
 async function downloadProof(p, events, btn) {
   const { esc } = ctx;
@@ -394,7 +405,7 @@ async function downloadProof(p, events, btn) {
         <table class="proof-table">
           <tr><th>Documento</th><td>${esc(p.name)}</td></tr>
           <tr><th>Tipo</th><td>${typeLabel(p.category)}</td></tr>
-          <tr><th>Cliente</th><td>${esc(ctx.clientName(p.client_id) || ctx.state.profile?.name || '')}</td></tr>
+          <tr><th>Cliente</th><td>${esc(await clientNameFor(p, events))}</td></tr>
           <tr><th>Situação</th><td>${PLAN_STATUS[p.approval_status]?.label || ''}</td></tr>
           <tr><th>Enviado em</th><td>${fullDateTime(p.created_at)} (horário de Fortaleza)</td></tr>
           ${p.responded_at ? `<tr><th>Respondido em</th><td>${fullDateTime(p.responded_at)} (horário de Fortaleza)</td></tr>` : ''}
