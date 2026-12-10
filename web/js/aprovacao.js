@@ -47,7 +47,7 @@ export async function openApproval(id, onChange) {
   const { sb, esc, icon, openModal, $, $$, state, isStaff } = ctx;
   const { data: p, error } = await sb.from('documents').select('*').eq('id', id).maybeSingle();
   if (error || !p || !p.requires_approval) { ctx.toast('Documento não encontrado ou sem acesso.', 'error'); return; }
-  const { data: events } = await sb.from('plan_events').select('*').eq('document_id', id).order('created_at');
+  const { data: events } = await sb.rpc('plan_history', { doc: id });
   const staff = isStaff();
   const isOwnerClient = state.profile?.id === p.client_id && !state.preview;
   const canRespond = isOwnerClient && ['aguardando', 'alteracao'].includes(p.approval_status);
@@ -293,7 +293,7 @@ export async function renderSecurityCard(box) {
   box.innerHTML = `
     <div class="card sec-card">
       <h3>🔒 Segurança das aprovações</h3>
-      <p class="muted small">Quando você aprova, recusa ou pede alteração em um documento, o portal confirma que é você: código no seu e-mail (${esc(s.email_masked)}) + seu PIN${s.passkeys.length ? ' + digital/desbloqueio do aparelho' : ''}. Ninguém da True Elo consegue responder por você.</p>
+      <p class="muted small">Quando você aprova, recusa ou pede alteração em um documento, o portal confirma que é você: código no seu e-mail (${esc(s.email_masked)}) + seu PIN${s.passkeys.length ? ' + digital/desbloqueio do aparelho' : ''}. A equipe da True Elo não tem como responder por você pelo portal.</p>
       <div class="sec-row">
         <div><strong>PIN</strong><br><span class="muted small">${s.has_pin ? `Criado em ${fmt(s.pin_set_at)}` : 'Ainda não criado (você cria na primeira aprovação ou aqui)'}</span></div>
         <button type="button" class="btn btn-ghost btn-sm" id="sec-pin-btn">${s.has_pin ? 'Trocar PIN' : 'Criar PIN'}</button>
@@ -422,7 +422,7 @@ async function downloadProof(p, events, btn) {
             <td><small>${e.ip ? 'IP ' + esc(e.ip) + '<br>' : ''}${e.file_matches === true ? 'Arquivo idêntico ao enviado<br>' : ''}${e.verification ? 'Confirmado com: ' + esc(VERIF(e.verification)) + (e.client_email ? ` (código enviado a ${esc(e.client_email)})` : '') : ''}</small></td>
           </tr>`).join('')}
         </table>
-        <p class="proof-foot">A resposta do cliente só é aceita pelo Portal do Cliente True Elo quando feita pela conta pessoal dele e confirmada com um código enviado ao e-mail dele e com um PIN que só ele conhece (e, se cadastrada, a digital ou o desbloqueio do aparelho dele). Nenhum membro da equipe True Elo consegue responder no lugar do cliente. Logo após cada resposta, o cliente recebe um recibo por e-mail. A impressão digital (SHA-256) prova que o arquivo respondido é exatamente o mesmo arquivo enviado. Os registros não podem ser alterados nem apagados. Emitido em ${fullDateTime(new Date().toISOString())}.</p>
+        <p class="proof-foot">O Portal do Cliente True Elo não permite que a equipe responda no lugar do cliente: cada resposta só é aceita quando feita pela conta pessoal do cliente e confirmada com um código enviado ao e-mail dele e com o PIN pessoal dele (e, se cadastrada, a digital ou o desbloqueio do aparelho dele). Logo após cada resposta, o cliente recebe um recibo por e-mail. A impressão digital (SHA-256) prova que o arquivo respondido é exatamente o mesmo arquivo enviado. O portal não permite alterar nem apagar esses registros. Emitido em ${fullDateTime(new Date().toISOString())}.</p>
       </div>`;
     document.body.appendChild(holder);
     const safe = p.name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
