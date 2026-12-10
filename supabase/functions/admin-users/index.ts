@@ -160,6 +160,11 @@ Deno.serve(async (req) => {
       case "delete": {
         const { target, error } = await loadTarget(body.userId);
         if (error) return error;
+        // Contas de cliente seguem a regra da LGPD (função "privacidade", ação encerrar_conta):
+        // apaga o que pode e guarda comprovantes, contratos e notas fiscais pelo prazo legal.
+        if (target!.role === "usuario") {
+          return fail("Contas de cliente são encerradas pela regra da LGPD. Atualize a página e use \"Encerrar conta\".");
+        }
 
         await removeFolder(admin, "documentos", target!.id);
 

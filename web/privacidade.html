@@ -20,7 +20,7 @@
 
   <main class="legal">
     <h1>Política de Privacidade</h1>
-    <p class="legal-meta">Portal do Cliente True Elo · Em vigor desde 26 de novembro de 2026</p>
+    <p class="legal-meta">Portal do Cliente True Elo · Em vigor desde 26 de novembro de 2026 · Atualizada em 10 de dezembro de 2026</p>
 
     <p>Esta Política explica como a <strong>True Elo</strong>, agência de marketing digital, trata os dados pessoais e as informações de contas de anúncio no <strong>Portal do Cliente True Elo</strong> (o "Portal"), disponível em <a href="https://portal.trueelo.com.br/">https://portal.trueelo.com.br/</a>. Ela segue a Lei Geral de Proteção de Dados Pessoais (Lei nº 13.709/2018 — LGPD).</p>
 
@@ -41,7 +41,8 @@
       <thead><tr><th>Categoria</th><th>Exemplos</th><th>De onde vêm</th></tr></thead>
       <tbody>
         <tr><td>Dados de cadastro</td><td>Nome, e-mail, telefone (opcional), empresa a que o usuário pertence e nível de acesso</td><td>Informados pela True Elo ao convidar o usuário, ou pelo próprio usuário em "Minha conta"</td></tr>
-        <tr><td>Dados de acesso</td><td>Data do último acesso, senha (guardada apenas de forma criptografada, que nem a True Elo consegue ler)</td><td>Gerados ao usar o Portal</td></tr>
+        <tr><td>Dados de acesso</td><td>Data do último acesso, senha (guardada apenas de forma criptografada, que nem a True Elo consegue ler) e registros de acesso: data, hora, endereço IP e navegador</td><td>Gerados ao usar o Portal</td></tr>
+        <tr><td>Autorizações de documentos</td><td>Quando o cliente aprova, recusa ou pede alteração em um documento: data, hora, endereço IP, navegador, a "impressão digital" do arquivo e a forma de confirmação (código enviado ao e-mail e PIN pessoal, guardado apenas de forma criptografada; se cadastrada, a digital ou o desbloqueio do aparelho, do qual o Portal guarda só uma chave pública, nunca a digital)</td><td>Gerados ao responder no Portal</td></tr>
         <tr><td>Conteúdo do Portal</td><td>Documentos, relatórios, linha do tempo do contrato, pedidos de extensão de serviço</td><td>Enviados pela True Elo ou pelo cliente</td></tr>
         <tr><td>Desempenho de campanhas (Meta)</td><td>Valores agregados por dia de cada conta de anúncio: investimento, impressões, alcance, cliques, resultados e valor de conversão</td><td>API de Marketing da Meta (Facebook e Instagram), somente das contas de anúncio que o cliente compartilhou com a True Elo</td></tr>
         <tr><td>Desempenho de campanhas (Google Ads)</td><td>Valores agregados por dia: custo, impressões, cliques, conversões e valor de conversão</td><td>API do Google Ads, somente das contas ligadas à conta de administrador da True Elo</td></tr>
@@ -57,7 +58,8 @@
       <li><strong>Enviar e-mails de segurança e de serviço</strong> (convite, criação e troca de senha, aviso de relatório publicado, confirmação de pedidos): execução de contrato e legítimo interesse em manter a conta segura (art. 7º, V e IX).</li>
       <li><strong>Enviar e-mails informativos</strong>: legítimo interesse, com descadastro a qualquer momento em "Minha conta → E-mails" ou pelo link no rodapé do e-mail.</li>
       <li><strong>Medir o uso do Portal e melhorar as campanhas da própria True Elo</strong> (Pixel, Google Analytics e tag do Google Ads no Portal): consentimento (art. 7º, I), dado pelo botão "Aceitar" do aviso de cookies e que pode ser retirado em "Preferências de cookies".</li>
-      <li><strong>Cumprir obrigações legais</strong> e se defender em processos: art. 7º, II e VI.</li>
+      <li><strong>Registrar as autorizações de documentos</strong> com segurança, para que o cliente e a True Elo tenham prova do que foi combinado: execução de contrato e exercício regular de direitos (art. 7º, V e VI).</li>
+      <li><strong>Cumprir obrigações legais</strong> (como guardar os registros de acesso exigidos pelo Marco Civil da Internet e as notas fiscais exigidas pela lei tributária) e se defender em processos: art. 7º, II e VI.</li>
     </ul>
 
     <h2 id="google">4. Dados recebidos das APIs do Google</h2>
@@ -99,17 +101,26 @@
     <p>O Portal usa armazenamento do navegador essencial para manter o login e lembrar a sua escolha sobre cookies. O Pixel da Meta, o Google Analytics e a tag do Google Ads só são carregados depois que você clica em "Aceitar". Você pode mudar a escolha a qualquer momento em "Preferências de cookies", no menu do Portal.</p>
 
     <h2>8. Por quanto tempo guardamos</h2>
-    <ul>
-      <li>Dados de cadastro e conteúdo do Portal: enquanto durar a relação com o cliente e, depois, pelo prazo necessário para cumprir obrigações legais ou se defender em processos.</li>
-      <li>Números de desempenho de campanhas e de tráfego: enquanto o cliente usar o Portal, para permitir comparação entre períodos. São apagados quando o cliente é removido do Portal, se ele pedir.</li>
-      <li>Chaves de acesso às APIs da Meta e do Google: até a conexão ser desfeita.</li>
-    </ul>
+    <p>Enquanto a conta estiver ativa, os dados ficam no Portal para o serviço funcionar. Quando o cliente pede a exclusão ou a conta é encerrada, o Portal apaga na hora tudo o que não precisa ser guardado por lei. O que precisa ser guardado fica <strong>sem acesso</strong>, usado apenas para obrigações legais e defesa em processos (LGPD, arts. 7º e 16), e é <strong>apagado automaticamente</strong> no fim do prazo:</p>
+    <table class="legal-table">
+      <thead><tr><th>Dado</th><th>Prazo depois do encerramento</th><th>Motivo</th></tr></thead>
+      <tbody>
+        <tr><td>Telefone, preferências, números de desempenho, contas de anúncio, saldo, documentos comuns, PIN e digitais</td><td>Apagados na hora</td><td>Não há obrigação de guardar</td></tr>
+        <tr><td>Documentos autorizados pelo Portal (com histórico e comprovante), contratos, aditivos e relatórios publicados</td><td>10 anos</td><td>Prova do contrato; prazo de prescrição do Código Civil (art. 205)</td></tr>
+        <tr><td>Notas fiscais e recibos</td><td>5 anos, contados de 1º de janeiro do ano seguinte à emissão</td><td>Obrigação tributária (Código Tributário Nacional, art. 173)</td></tr>
+        <tr><td>Registros de acesso (data, hora, IP)</td><td>6 meses a partir de cada acesso</td><td>Obrigação do Marco Civil da Internet (art. 15)</td></tr>
+        <tr><td>Registro dos pedidos de privacidade</td><td>5 anos</td><td>Prova de que o pedido foi atendido</td></tr>
+        <tr><td>Chaves de acesso às APIs da Meta e do Google</td><td>Até a conexão ser desfeita</td><td>Necessárias para a integração</td></tr>
+      </tbody>
+    </table>
 
     <h2>9. Segurança</h2>
     <p>Usamos conexão criptografada (HTTPS), senhas guardadas apenas de forma criptografada, regras de acesso por nível de usuário aplicadas no servidor e chaves das integrações guardadas no servidor, sem possibilidade de leitura pela tela do Portal. Nenhum sistema é totalmente imune a falhas; se ocorrer um incidente que possa trazer risco relevante, avisaremos os afetados e a ANPD, como manda a lei.</p>
 
     <h2>10. Seus direitos</h2>
-    <p>Pela LGPD (art. 18), você pode pedir: confirmação de que tratamos seus dados; acesso a eles; correção; anonimização, bloqueio ou eliminação de dados desnecessários; portabilidade; informação sobre com quem compartilhamos; revogação do consentimento; e revisão de decisões automatizadas. Basta escrever para <a href="mailto:agenciatrueelo@gmail.com">agenciatrueelo@gmail.com</a>. Responderemos em até 15 dias. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).</p>
+    <p>Pela LGPD (art. 18), você pode pedir: confirmação de que tratamos seus dados; acesso a eles; correção; anonimização, bloqueio ou eliminação de dados desnecessários; portabilidade; informação sobre com quem compartilhamos; revogação do consentimento; e revisão de decisões automatizadas. </p>
+    <p>No próprio Portal, em <strong>Minha conta → Privacidade e meus dados</strong>, você pode <strong>baixar todos os seus dados</strong> na hora e <strong>pedir a exclusão</strong> de partes deles ou o encerramento da conta. O pedido é confirmado com um código enviado ao seu e-mail. A True Elo responde em até 15 dias; se não responder nesse prazo, o Portal executa o pedido automaticamente. Uma recusa só acontece com motivo legítimo, informado a você por e-mail.</p>
+    <p>Você também pode escrever para <a href="mailto:agenciatrueelo@gmail.com">agenciatrueelo@gmail.com</a> e, se não ficar satisfeito, reclamar à Autoridade Nacional de Proteção de Dados (ANPD).</p>
 
     <h2>11. Crianças</h2>
     <p>O Portal é destinado a empresas e seus representantes. Não é direcionado a menores de 18 anos.</p>

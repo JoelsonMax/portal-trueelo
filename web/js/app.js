@@ -7,6 +7,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY, WHATSAPP_NUMBER } from './config.js';
 import { setupMarketing, renderPerformance, renderMonthlyReport, renderClientAccounts, renderIntegrations, showGeneratedReport } from './marketing.js';
 import { setupSaldo, renderBalanceCard, balancePrefsCard, bindBalancePrefs } from './saldo.js';
+import { setupPrivacy, renderPrivacyCard, renderPrivacyAdmin, closeClientAccount, logAccess } from './privacidade.js';
 import { setupApproval, openApproval, approvalBadge, typeLabel, DOC_TYPES, APPROVAL_DEFAULT, PLAN_STATUS, dayISO, renderSecurityCard } from './aprovacao.js';
 import { initTracking, track, openCookiePreferences, consentStatus, setTrackingPaused } from './tracking.js';
 
@@ -348,6 +349,7 @@ async function enterApp() {
 
   sb.rpc('touch_last_login').then(() => {}, () => {});
   sb.rpc('complete_due_transfers').then(() => {}, () => {});
+  logAccess();
 
   renderShell();
   go(sectionFromHash());
@@ -597,6 +599,14 @@ async function refreshBell() {
         text: planAlt.slice(0, 3).map((d) => `${d.name} (${clientName(d.client_id)})`).join(', ') + '. Envie uma nova versão.',
       });
     }
+    if (myLevel() >= 5) {
+      const { data: priv } = await sb.from('privacy_requests').select('user_name, due_at').eq('status', 'pendente');
+      if (priv?.length) items.push({
+        section: 'solicitacoes', icon: 'key',
+        title: `${priv.length} pedido${priv.length > 1 ? 's' : ''} de exclusão de dados (LGPD)`,
+        text: `${priv.map((x) => x.user_name).slice(0, 3).join(', ')}. Responda em até ${Math.max(0, Math.ceil((new Date(priv[0].due_at) - Date.now()) / 86400000))} dia(s); depois o portal executa sozinho.`,
+      });
+    }
     const { count } = await sb.from('extension_requests').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
     if (count) items.push({
       section: 'solicitacoes', icon: 'clock',
@@ -686,10 +696,10 @@ function renderAccount(el) {
         ${consentStatus() !== null || Object.values(state.integrations || {}).some(Boolean) ? `<button type="button" class="btn-link" id="btn-cookies" style="padding:0;margin-top:12px">Preferências de cookies</button>` : ''}
       </div>
       ${isClient() ? balancePrefsCard() : ''}
-      ${isClient() && !state.preview ? '<div id="sec-box"></div>' : ''}
+      ${isClient() && !state.preview ? '<div id="sec-box"></div><div id="priv-box" class="full-row"></div>' : ''}
     </div>`;
   bindBalancePrefs(el);
-  if (isClient() && !state.preview) renderSecurityCard($('#sec-box', el));
+  if (isClient() && !state.preview) { renderSecurityCard($('#sec-box', el)); renderPrivacyCard($('#priv-box', el)); }
 
   $('#btn-cookies', el)?.addEventListener('click', () => { if (!previewBlocked()) openCookiePreferences(); });
 
@@ -767,7 +777,7 @@ async function renderUsers(el) {
 async function loadUsers() {
   const { data, error } = await sb
     .from('profiles')
-    .select('id, name, email, phone, role, created_at, last_login')
+    .select('id, name, email, phone, role, created_at, last_login, closed_at, retain_until')
     .order('name');
   if (error) { toast('Não foi possível carregar os usuários.', 'error'); return; }
   state.users = data || [];
@@ -803,15 +813,17 @@ function drawUsers() {
           <h4>${esc(u.name || '(sem nome)')}</h4>
           <p>${esc(u.email)}${u.phone ? ' · ' + esc(u.phone) : ''}</p>
           <span class="badge ${badge}">${esc(roleLabel(u.role))}</span>
-          <span class="muted small"> · ${pending ? 'Convite enviado, ainda não acessou' : 'Último acesso: ' + esc(fmtDateTime(u.last_login))}</span>
+          ${u.closed_at ? `<span class="badge">Conta encerrada</span><span class="muted small"> · registros legais guardados até ${esc(fmtDate(u.retain_until))}</span>` : `<span class="muted small"> · ${pending ? 'Convite enviado, ainda não acessou' : 'Último acesso: ' + esc(fmtDateTime(u.last_login))}</span>`}
         </div>
-        ${(showPreview && u.role === 'usuario') || canManage(u) ? `
+        ${!u.closed_at && ((showPreview && u.role === 'usuario') || canManage(u)) ? `
           <div class="row-actions">
             ${showPreview && u.role === 'usuario' ? `<button type="button" class="icon-btn" data-act="preview" data-id="${u.id}" title="Ver como este cliente" aria-label="Ver como este cliente">${icon('eye')}</button>` : ''}
             ${canManage(u) ? `
             <button type="button" class="icon-btn cyan" data-act="edit" data-id="${u.id}" title="Editar permissões" aria-label="Editar permissões">${icon('edit')}</button>
             ${isOwner ? `<button type="button" class="icon-btn gold" data-act="reset" data-id="${u.id}" title="Redefinir senha do usuário" aria-label="Redefinir senha do usuário">${icon('key')}</button>` : ''}
-            <button type="button" class="icon-btn red" data-act="delete" data-id="${u.id}" title="Excluir usuário" aria-label="Excluir usuário">${icon('trash')}</button>` : ''}
+            ${u.role === 'usuario'
+              ? (myLevel() >= 5 ? `<button type="button" class="icon-btn red" data-act="close" data-id="${u.id}" title="Encerrar conta (LGPD)" aria-label="Encerrar conta">${icon('trash')}</button>` : '')
+              : `<button type="button" class="icon-btn red" data-act="delete" data-id="${u.id}" title="Excluir usuário" aria-label="Excluir usuário">${icon('trash')}</button>`}` : ''}
           </div>` : ''}
       </div>`;
   }).join('');
@@ -823,6 +835,7 @@ function drawUsers() {
     if (b.dataset.act === 'edit') openEditRole(user);
     if (b.dataset.act === 'reset') openResetPassword(user);
     if (b.dataset.act === 'delete') openDeleteUser(user);
+    if (b.dataset.act === 'close') closeClientAccount(user, loadUsers);
   }));
 }
 
@@ -909,7 +922,7 @@ function openDeleteUser(user) {
     <div class="center">
       <div class="status-icon status-danger" style="margin:0 auto 14px">${icon('trash')}</div>
       <h3 style="margin-bottom:8px">Excluir usuário?</h3>
-      <p class="muted"><strong>${esc(user.name)}</strong> perderá o acesso, e os documentos e relatórios dele serão apagados. Esta ação não pode ser desfeita.</p>
+      <p class="muted"><strong>${esc(user.name)}</strong> perderá o acesso ao portal. Esta ação não pode ser desfeita.</p>
     </div>
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost" data-close>Cancelar</button>
@@ -934,7 +947,7 @@ const isClient = () => state.profile?.role === 'usuario';
 
 async function loadClients(force = false) {
   if (state.clients && !force) return state.clients;
-  const { data, error } = await sb.from('profiles').select('id, name, email').eq('role', 'usuario').order('name');
+  const { data, error } = await sb.from('profiles').select('id, name, email, closed_at').eq('role', 'usuario').order('name');
   if (error) throw error;
   state.clients = data || [];
   return state.clients;
@@ -943,7 +956,7 @@ const clientName = (id) => state.clients?.find((c) => c.id === id)?.name || 'Cli
 const clientSelect = (id, { placeholder = 'Selecione um cliente', all = false, selected = '' } = {}) => `
   <select id="${id}" ${all ? '' : 'required'}>
     <option value="">${esc(all ? 'Todos os clientes' : placeholder)}</option>
-    ${(state.clients || []).map((c) => `<option value="${c.id}"${c.id === selected ? ' selected' : ''}>${esc(c.name || c.email)}</option>`).join('')}
+    ${(state.clients || []).filter((c) => all || !c.closed_at).map((c) => `<option value="${c.id}"${c.id === selected ? ' selected' : ''}>${esc(c.name || c.email)}${c.closed_at ? ' (conta encerrada)' : ''}</option>`).join('')}
   </select>`;
 
 // Datas "AAAA-MM-DD" (sem fuso) → "DD/MM/AAAA"
@@ -1798,7 +1811,10 @@ function showExtendSuccess(months) {
 async function refreshRequestsBadge() {
   const badge = $('#badge-solicitacoes');
   if (!badge) return;
-  const { count } = await sb.from('extension_requests').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
+  const { count: ext } = await sb.from('extension_requests').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
+  let priv = 0;
+  if (myLevel() >= 5) ({ count: priv } = await sb.from('privacy_requests').select('id', { count: 'exact', head: true }).eq('status', 'pendente'));
+  const count = (ext || 0) + (priv || 0);
   badge.textContent = count || '';
   badge.classList.toggle('hidden', !count);
 }
@@ -1808,7 +1824,8 @@ const STATUS_LABEL = { pendente: 'Pendente', atendida: 'Atendida', recusada: 'Re
 async function renderRequests(el) {
   await loadClients(true).catch(() => {});
   el.innerHTML = `
-    <div class="page-head"><div><h1>Solicitações</h1><p class="muted">Pedidos de extensão de serviço feitos pelos clientes.</p></div></div>
+    <div class="page-head"><div><h1>Solicitações</h1><p class="muted">Pedidos dos clientes: exclusão de dados (LGPD) e extensão de serviço.</p></div></div>
+    <div id="priv-admin"></div>
     <div class="toolbar">
       <select id="req-filter" aria-label="Filtrar por situação">
         <option value="pendente">Pendentes</option>
@@ -1819,6 +1836,7 @@ async function renderRequests(el) {
     </div>
     <div id="req-list" class="list">${loadingCard()}</div>`;
 
+  renderPrivacyAdmin($('#priv-admin', el));
   let items = []; let services = []; let phones = {};
   async function load() {
     const [r, s, p] = await Promise.all([
@@ -2051,6 +2069,10 @@ setupMarketing({
 });
 
 setupApproval({
+  sb, state, SITE_URL, $, $$, esc, toast, icon, busy, openModal, closeModal, confirmModal, loadClients, clientName,
+  clientSelect, isStaff, isClient, myLevel, emptyCard, withName, fmtDate, callFunction, go, track, whatsappLink, loadingCard,
+});
+setupPrivacy({
   sb, state, SITE_URL, $, $$, esc, toast, icon, busy, openModal, closeModal, confirmModal, loadClients, clientName,
   clientSelect, isStaff, isClient, myLevel, emptyCard, withName, fmtDate, callFunction, go, track, whatsappLink, loadingCard,
 });
