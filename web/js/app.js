@@ -7,6 +7,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY, WHATSAPP_NUMBER } from './config.js';
 import { setupMarketing, renderPerformance, renderMonthlyReport, renderClientAccounts, renderIntegrations, showGeneratedReport } from './marketing.js';
 import { setupSaldo, renderBalanceCard, balancePrefsCard, bindBalancePrefs } from './saldo.js';
+import { setupApproval, openApproval, approvalBadge, typeLabel, DOC_TYPES, APPROVAL_DEFAULT, PLAN_STATUS, dayISO, renderSecurityCard } from './aprovacao.js';
 import { initTracking, track, openCookiePreferences, consentStatus, setTrackingPaused } from './tracking.js';
 
 // Lê o endereço ANTES do Supabase limpar, para saber se a pessoa chegou
@@ -83,6 +84,7 @@ function clearUrlHash() {
 }
 
 const ICONS = {
+  plan: '<path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>',
   wallet: '<path d="M3 7a2 2 0 012-2h13a1 1 0 011 1v2M3 7v10a2 2 0 002 2h14a1 1 0 001-1v-3M3 7h16a1 1 0 011 1v3m0 4h-4a2 2 0 010-4h4m0 4v-4"/>',
   receipt: '<path d="M9 14l2 2 4-4M6 3h12a1 1 0 011 1v17l-3-2-2 2-2-2-2 2-2-2-3 2V4a1 1 0 011-1z"/>',
   alert: '<path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>',
@@ -308,7 +310,12 @@ async function boot() {
   }
 
   if (session) await enterApp();
-  else show('screen-login');
+  else {
+    show('screen-login');
+    if (/^#(documento|planejamento)\//.test(window.location.hash)) {
+      setTimeout(() => toast('Entre com a sua conta para ver o documento que a True Elo enviou.', 'info'), 400);
+    }
+  }
 }
 
 function showPasswordScreen(mode) {
@@ -532,7 +539,9 @@ function sectionFromHash() {
     history.replaceState(null, '', window.location.pathname);
     return 'inicio';
   }
-  const map = { avisos: 'conta', emails: 'conta', relatorios: 'relatorios', 'relatorio-mensal': 'relatorio-mensal', desempenho: 'desempenho', solicitacoes: 'solicitacoes', integracoes: 'integracoes', 'contas-de-anuncio': 'contas-clientes' };
+  const docMatch = h.match(/^(documento|planejamento)\/([0-9a-f-]{36})$/i);
+  if (docMatch) { state.pendingPlan = docMatch[2]; return 'documentos'; }
+  const map = { planejamento: 'documentos', avisos: 'conta', emails: 'conta', relatorios: 'relatorios', 'relatorio-mensal': 'relatorio-mensal', desempenho: 'desempenho', solicitacoes: 'solicitacoes', integracoes: 'integracoes', 'contas-de-anuncio': 'contas-clientes' };
   const target = map[h];
   const item = MENU.find((m) => m.id === target);
   return target && item && myLevel() >= item.min ? target : 'inicio';
@@ -577,6 +586,16 @@ async function refreshBell() {
           text: names.slice(0, 3).join(', ') + (names.length > 3 ? ` e mais ${names.length - 3}` : '') + '. O cliente só vê depois que você publica.',
         });
       }
+    }
+    const { data: planAlt } = await sb.from('documents').select('id, client_id, name')
+      .eq('requires_approval', true).eq('approval_status', 'alteracao');
+    if (planAlt?.length) {
+      if (!state.clients) await loadClients();
+      items.push({
+        section: 'documentos', icon: 'plan',
+        title: `${planAlt.length} documento${planAlt.length > 1 ? 's' : ''} com alteração solicitada`,
+        text: planAlt.slice(0, 3).map((d) => `${d.name} (${clientName(d.client_id)})`).join(', ') + '. Envie uma nova versão.',
+      });
     }
     const { count } = await sb.from('extension_requests').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
     if (count) items.push({
@@ -667,8 +686,10 @@ function renderAccount(el) {
         ${consentStatus() !== null || Object.values(state.integrations || {}).some(Boolean) ? `<button type="button" class="btn-link" id="btn-cookies" style="padding:0;margin-top:12px">Preferências de cookies</button>` : ''}
       </div>
       ${isClient() ? balancePrefsCard() : ''}
+      ${isClient() && !state.preview ? '<div id="sec-box"></div>' : ''}
     </div>`;
   bindBalancePrefs(el);
+  if (isClient() && !state.preview) renderSecurityCard($('#sec-box', el));
 
   $('#btn-cookies', el)?.addEventListener('click', () => { if (!previewBlocked()) openCookiePreferences(); });
 
@@ -938,6 +959,7 @@ const MAX_FILE_MB = 50;
 // Abre um documento/relatório: link externo ou arquivo protegido (link temporário de 5 min).
 async function openItem(item) {
   if (item.kind === 'gerado') { showGeneratedReport(item); return; }
+  if (item.requires_approval) { openApproval(item.id, () => go(state.section)); return; }
   track('ViewContent', { content_name: item.name || item.title || 'Documento' });
   if (item.url) { window.open(item.url, '_blank', 'noopener'); return; }
   if (!item.storage_path) { toast('Este item não tem arquivo para abrir.', 'error'); return; }
@@ -1088,38 +1110,78 @@ async function renderHome(el) {
 async function renderDocuments(el) {
   el.innerHTML = `
     <div class="page-head"><div><h1>Central de Documentos</h1><p class="muted">${esc(isClient() ? withName('Aqui você encontra os documentos enviados pela True Elo.') : 'Documentos enviados pela True Elo para os clientes.')}</p></div></div>
-    <div class="toolbar" id="docs-toolbar"></div>
+    <div class="card plan-filters" id="docs-filters">
+      ${isStaff() ? '<label>Cliente<span id="docs-client-slot"></span></label>' : ''}
+      <label>Tipo<select id="df-type"><option value="">Todos os tipos</option>${Object.entries(DOC_TYPES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+      <label>Situação<select id="df-status"><option value="">Todas</option><option value="pendentes">Precisa de resposta</option>${Object.entries(PLAN_STATUS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}<option value="sem">Sem autorização</option></select></label>
+      <label>De<input type="date" id="df-from"></label>
+      <label>Até<input type="date" id="df-to"></label>
+      <label class="df-search">Buscar<input type="search" id="df-q" placeholder="Nome do documento"></label>
+      <button type="button" class="btn btn-ghost btn-sm" id="df-clear">Limpar filtros</button>
+    </div>
+    <p class="muted small" id="docs-count"></p>
     <div id="docs-list" class="grid grid-3">${loadingCard()}</div>`;
 
   if (isStaff()) {
     await loadClients().catch(() => {});
-    $('#docs-toolbar', el).innerHTML = clientSelect('docs-client', { all: true });
-    $('#docs-client', el).addEventListener('change', draw);
-  } else $('#docs-toolbar', el).remove();
+    $('#docs-client-slot', el).outerHTML = clientSelect('docs-client', { all: true });
+  }
 
-  let docs = [];
-  let docsQuery = sb.from('documents').select('*').order('created_at', { ascending: false });
-  if (isClient()) docsQuery = docsQuery.eq('client_id', state.profile.id);
-  const { data, error } = await docsQuery;
+  const { data, error } = await (isClient()
+    ? sb.from('documents').select('*').eq('client_id', state.profile.id).order('created_at', { ascending: false })
+    : sb.from('documents').select('*').order('created_at', { ascending: false }));
   if (error) { toast('Não foi possível carregar os documentos.', 'error'); return; }
-  docs = data || [];
+  const docs = data || [];
+  ['#docs-client', '#df-type', '#df-status', '#df-from', '#df-to'].forEach((q) => $(q, el)?.addEventListener('change', draw));
+  $('#df-q', el).addEventListener('input', draw);
+  $('#df-clear', el).addEventListener('click', () => {
+    ['#docs-client', '#df-type', '#df-status', '#df-from', '#df-to', '#df-q'].forEach((q) => { const f = $(q, el); if (f) f.value = ''; });
+    draw();
+  });
   draw();
 
+  if (state.pendingPlan) {
+    const id = state.pendingPlan; state.pendingPlan = null;
+    history.replaceState(null, '', window.location.pathname + '#documentos');
+    openApproval(id, () => go('documentos'));
+  }
+
   function draw() {
-    const filter = $('#docs-client')?.value;
-    const list = docs.filter((d) => !filter || d.client_id === filter);
+    const client = $('#docs-client', el)?.value;
+    const type = $('#df-type', el).value;
+    const status = $('#df-status', el).value;
+    const from = $('#df-from', el).value;
+    const to = $('#df-to', el).value;
+    const q = $('#df-q', el).value.trim().toLowerCase();
+    const list = docs.filter((d) => {
+      if (client && d.client_id !== client) return false;
+      if (type && (d.category || 'outros') !== type) return false;
+      if (status === 'sem' && d.requires_approval) return false;
+      if (status === 'pendentes' && !(d.requires_approval && ['aguardando', 'alteracao'].includes(d.approval_status))) return false;
+      if (status && !['sem', 'pendentes'].includes(status) && d.approval_status !== status) return false;
+      const day = dayISO(d.created_at);
+      if (from && day < from) return false;
+      if (to && day > to) return false;
+      if (q && !String(d.name).toLowerCase().includes(q)) return false;
+      return true;
+    });
+    $('#docs-count', el).textContent = list.length === docs.length ? `${docs.length} documento${docs.length === 1 ? '' : 's'}` : `${list.length} de ${docs.length} documentos`;
     const box = $('#docs-list', el);
-    if (!list.length) { box.innerHTML = `<div style="grid-column:1/-1">${emptyCard('doc', 'Nenhum documento disponível')}</div>`; return; }
+    if (!list.length) { box.innerHTML = `<div style="grid-column:1/-1">${emptyCard('doc', docs.length ? 'Nenhum documento com esses filtros' : 'Nenhum documento disponível')}</div>`; return; }
     box.innerHTML = list.map((d, i) => `
       <div class="card doc-card">
         <div class="doc-top">
-          <div class="stat-icon cyan">${icon('doc')}</div>
+          <div class="stat-icon cyan">${icon(d.requires_approval ? 'plan' : 'doc')}</div>
           <div class="row-main">
             <h4 title="${esc(d.name)}">${esc(d.name)}</h4>
-            <p>${fmtDate(d.created_at)}${isStaff() ? ' · ' + esc(clientName(d.client_id)) : ''}</p>
+            <p>Enviado em ${fmtDate(d.created_at)}${isStaff() ? ' · ' + esc(clientName(d.client_id)) : ''}</p>
+            ${d.responded_at ? `<p>Respondido em ${fmtDate(d.responded_at)}</p>` : ''}
+            <div class="plan-row-badges"><span class="badge">${esc(typeLabel(d.category))}</span>${d.requires_approval ? approvalBadge(d.approval_status) : ''}</div>
           </div>
         </div>
-        <button type="button" class="btn btn-primary btn-sm" data-i="${i}">${icon(d.url ? 'link' : 'download')} ${d.url ? 'Abrir' : 'Baixar'}</button>
+        <button type="button" class="btn ${d.requires_approval && isClient() && ['aguardando', 'alteracao'].includes(d.approval_status) ? 'btn-gold' : 'btn-primary'} btn-sm" data-i="${i}">${d.requires_approval
+          ? (isClient() && ['aguardando', 'alteracao'].includes(d.approval_status) ? `${icon('plan')} Ver e responder` : `${icon('plan')} Abrir`)
+          : `${icon(d.url ? 'link' : 'download')} ${d.url ? 'Abrir' : 'Baixar'}`}</button>
       </div>`).join('');
     $$('[data-i]', box).forEach((b) => b.addEventListener('click', () => openItem(list[+b.dataset.i])));
   }
@@ -1299,6 +1361,16 @@ async function renderAdminFiles(el, table) {
         <label data-panel="file">Arquivo (PDF, imagem, planilha… até ${MAX_FILE_MB} MB)<input type="file" id="ff-file"></label>
         <label data-panel="link" class="hidden">Link do ${isDocs ? 'documento' : 'relatório'} (Google Drive, Canva, etc.)<input type="url" id="ff-url" placeholder="https://..."></label>
       </div>
+      ${isDocs ? `
+      <div class="plan-opt">
+        <label>Tipo de documento<select id="ff-type">${Object.entries(DOC_TYPES).map(([k, v]) => `<option value="${k}"${k === 'outros' ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+        <label class="switch-line"><input type="checkbox" id="ff-plan"><span><b>Precisa da autorização do cliente?</b><br><span class="muted small">O cliente vai poder aprovar, pedir alteração ou recusar. Ele confirma com um código no e-mail e um PIN pessoal, e tudo fica registrado com data e hora.</span></span></label>
+        <div id="ff-plan-extra" class="hidden plan-extra">
+          <label>Descrição para o cliente (opcional)<textarea id="ff-desc" rows="3" maxlength="2000" placeholder="Ex.: Planejamento das campanhas de janeiro: público, orçamento e criativos."></textarea></label>
+          <label class="switch-line"><input type="checkbox" id="ff-notify" checked><span>Avisar o cliente por e-mail, com o link (se ele aceitar e-mails informativos)</span></label>
+          <p class="muted small" style="margin:0">Documento com autorização precisa ser um <b>arquivo</b> (de preferência PDF), para o portal guardar a "impressão digital" do que o cliente respondeu.</p>
+        </div>
+      </div>` : ''}
       <div><button type="submit" class="btn btn-primary">${icon('upload')} ${T.btn}</button></div>
     </form>
     <div class="page-head" style="margin-bottom:14px">
@@ -1312,6 +1384,17 @@ async function renderAdminFiles(el, table) {
   }
 
   let source = 'file';
+  const planBox = $('#ff-plan', el);
+  const setPlan = (on) => {
+    $('#ff-plan-extra', el)?.classList.toggle('hidden', !on);
+    const linkTab = $('#file-form .tab[data-src="link"]', el);
+    if (linkTab) linkTab.classList.toggle('hidden', on);
+    if (on && source === 'link') $('#file-form .tab[data-src="file"]', el).click();
+    $('#file-form button[type=submit]', el).innerHTML = `${icon('upload')} ${on ? 'Enviar para autorização' : T.btn}`;
+  };
+  planBox?.addEventListener('change', () => setPlan(planBox.checked));
+  // Sugere a autorização para os tipos que normalmente precisam (dá para desmarcar)
+  $('#ff-type', el)?.addEventListener('change', (ev) => { planBox.checked = APPROVAL_DEFAULT.includes(ev.target.value); setPlan(planBox.checked); });
   $$('#file-form .tab', el).forEach((t) => t.addEventListener('click', () => {
     source = t.dataset.src;
     $$('#file-form .tab', el).forEach((x) => x.classList.toggle('active', x === t));
@@ -1337,6 +1420,7 @@ async function renderAdminFiles(el, table) {
         <div class="row-main">
           <h4>${esc(isDocs ? x.name : x.title)}</h4>
           <p>Para: ${esc(clientName(x.client_id))} · ${isDocs ? fmtDate(x.created_at) : fmtDay(x.report_date)} · ${x.kind === 'gerado' ? (x.status === 'rascunho' ? 'Rascunho gerado pelo portal' : 'Gerado pelo portal') : x.url ? 'Link' : 'Arquivo'}</p>
+          ${isDocs ? `<div class="plan-row-badges"><span class="badge">${esc(typeLabel(x.category))}</span>${x.requires_approval ? approvalBadge(x.approval_status) : ''}</div>` : ''}
         </div>
         <div class="row-actions">
           <button type="button" class="icon-btn cyan" data-open="${i}" title="Abrir" aria-label="Abrir">${icon('link')}</button>
@@ -1353,7 +1437,7 @@ async function renderAdminFiles(el, table) {
       });
       if (!ok) return;
       const { error } = await sb.from(table).delete().eq('id', x.id);
-      if (error) { toast('Não foi possível excluir.', 'error'); return; }
+      if (error) { toast(error.code === 'P0001' ? error.message : 'Não foi possível excluir.', 'error'); return; }
       if (x.storage_path) await sb.storage.from('documentos').remove([x.storage_path]);
       toast('Excluído.');
       load();
@@ -1370,7 +1454,9 @@ async function renderAdminFiles(el, table) {
     const file = $('#ff-file', el).files[0];
     const url = $('#ff-url', el).value.trim();
 
+    const isPlan = isDocs && !!$('#ff-plan', el)?.checked;
     if (!clientId) { toast('Selecione um cliente.', 'error'); return; }
+    if (isPlan && source !== 'file') { toast('Documento com autorização do cliente precisa ser um arquivo.', 'error'); return; }
     if (name.length < 2) { toast(`Informe o ${isDocs ? 'nome do documento' : 'título do relatório'}.`, 'error'); return; }
     if (!isDocs && !date) { toast('Informe a data do relatório.', 'error'); return; }
     if (source === 'file' && !file) { toast('Escolha o arquivo.', 'error'); return; }
@@ -1385,16 +1471,37 @@ async function renderAdminFiles(el, table) {
         if (upErr) { console.error(upErr); toast('Não foi possível enviar o arquivo.', 'error'); return; }
       }
       const row = isDocs
-        ? { client_id: clientId, name, storage_path: storagePath, url: source === 'link' ? url : null, uploaded_by: state.profile.id }
+        ? { client_id: clientId, name, storage_path: storagePath, url: source === 'link' ? url : null, uploaded_by: state.profile.id,
+            category: $('#ff-type', el).value || 'outros',
+            ...(isPlan ? { requires_approval: true, approval_status: 'aguardando', description: $('#ff-desc', el).value.trim() || null } : {}) }
         : { client_id: clientId, title: name, report_date: date, storage_path: storagePath, url: source === 'link' ? url : null, uploaded_by: state.profile.id };
-      const { error } = await sb.from(table).insert(row);
+      const { data: inserted, error } = await sb.from(table).insert(row).select('id').single();
       if (error) {
         console.error(error);
         if (storagePath) await sb.storage.from('documentos').remove([storagePath]);
         toast('Não foi possível salvar. Tente novamente.', 'error');
         return;
       }
-      toast(T.ok);
+      if (isPlan) {
+        try {
+          const res = await callFunction('aprovacao', { action: 'registrar', document_id: inserted.id, notify: $('#ff-notify', el).checked, siteUrl: SITE_URL });
+          openModal(`
+            <h3>Documento enviado para autorização! 🎉</h3>
+            <p>${res.emailed ? 'O cliente recebeu um e-mail com o link.' : 'Agora mande o link para o cliente (por exemplo, no WhatsApp):'}</p>
+            <div class="copy-line"><input type="text" readonly value="${esc(res.link)}" id="plan-link-out"><button type="button" class="btn btn-primary btn-sm" id="plan-link-copy">Copiar</button></div>
+            <p class="muted small">O cliente precisa entrar com a conta dele para responder. A situação aparece na Central de Documentos.</p>
+            <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Fechar</button><button type="button" class="btn btn-primary" id="plan-go">Ver na Central de Documentos</button></div>`);
+          $('#plan-link-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(res.link); toast('Link copiado!'); } catch { $('#plan-link-out').select(); } });
+          $('#plan-go').addEventListener('click', () => { closeModal(); go('documentos'); });
+        } catch (err) {
+          // Sem o registro do envio o cliente não conseguiria responder: desfaz e pede para tentar de novo
+          await sb.from(table).delete().eq('id', inserted.id);
+          if (storagePath) await sb.storage.from('documentos').remove([storagePath]);
+          toast('Não consegui registrar o envio para autorização: ' + err.message + ' Tente de novo.', 'error');
+          return;
+        }
+        $('#ff-plan', el).checked = false; setPlan(false); $('#ff-desc', el).value = ''; $('#ff-type', el).value = 'outros';
+      } else toast(T.ok);
       $('#ff-name', el).value = '';
       $('#ff-file', el).value = '';
       $('#ff-url', el).value = '';
@@ -1941,6 +2048,11 @@ setupMarketing({
   sb, state, SITE_URL, SUPABASE_URL, $, $$, esc, toast, icon, busy, openModal, closeModal, confirmModal,
   loadClients, clientName, clientSelect, isStaff, isClient, myLevel, emptyCard, withName,
   fmtDate, fmtDateTime, fmtDay, callFunction, go, track,
+});
+
+setupApproval({
+  sb, state, SITE_URL, $, $$, esc, toast, icon, busy, openModal, closeModal, confirmModal, loadClients, clientName,
+  clientSelect, isStaff, isClient, myLevel, emptyCard, withName, fmtDate, callFunction, go, track, whatsappLink, loadingCard,
 });
 
 const saldoCtx = {
