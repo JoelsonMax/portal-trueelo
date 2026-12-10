@@ -24,6 +24,7 @@ export const PLAN_STATUS = {
   aprovado:   { label: 'Aprovado',            cls: 'badge-ok' },
   alteracao:  { label: 'Alteração solicitada', cls: 'badge-gold' },
   recusado:   { label: 'Recusado',            cls: 'badge-no' },
+  substituido: { label: 'Substituído',        cls: 'badge-muted' },
 };
 export const approvalBadge = (st) => {
   const s = PLAN_STATUS[st] || PLAN_STATUS.aguardando;
@@ -51,6 +52,9 @@ export async function openApproval(id, onChange) {
   const staff = isStaff();
   const isOwnerClient = state.profile?.id === p.client_id && !state.preview;
   const canRespond = isOwnerClient && ['aguardando', 'alteracao'].includes(p.approval_status);
+  // Versões: a nova (se houver) e a anterior
+  const { data: newer } = await sb.from('documents').select('id, name, version, approval_status').eq('replaces_id', p.id).maybeSingle();
+  const { data: older } = p.replaces_id ? await sb.from('documents').select('id, name, version').eq('id', p.replaces_id).maybeSingle() : { data: null };
 
   let fileUrl = p.url || null;
   if (p.storage_path) {
@@ -67,11 +71,11 @@ export async function openApproval(id, onChange) {
     : `<div class="notice">Este arquivo não pode ser mostrado aqui. Toque em <b>Abrir em tela cheia</b> para ler.</div>`;
 
   const ev = events || [];
-  const label = { enviado: 'Enviado pela True Elo', visualizado: 'Aberto pelo cliente pela primeira vez', aprovado: 'Aprovado pelo cliente', alteracao: 'Alteração solicitada pelo cliente', recusado: 'Recusado pelo cliente' };
+  const label = { enviado: 'Enviado pela True Elo', visualizado: 'Aberto pelo cliente pela primeira vez', aprovado: 'Aprovado pelo cliente', alteracao: 'Alteração solicitada pelo cliente', recusado: 'Recusado pelo cliente', substituido: 'Substituído por uma versão nova' };
   const history = ev.map((e) => `
     <li class="plan-ev ${e.action}">
       <strong>${label[e.action] || e.action}</strong>
-      <span>${fullDateTime(e.created_at)}${e.actor_name && e.action !== 'enviado' ? ' · ' + esc(e.actor_name) : ''}</span>
+      <span>${fullDateTime(e.created_at)}${e.actor_name && !['enviado', 'substituido'].includes(e.action) ? ' · ' + esc(e.actor_name) : ''}</span>
       ${e.note ? `<em>“${esc(e.note)}”</em>` : ''}
       ${e.verification ? `<span class="muted small">🔒 Confirmado com ${esc(VERIF(e.verification))}</span>` : ''}
     </li>`).join('');
@@ -83,14 +87,17 @@ export async function openApproval(id, onChange) {
       <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
     </div>
     <div class="plan-head">
-      <span class="badge">${typeLabel(p.category)}</span>${approvalBadge(p.approval_status)}
+      <span class="badge">${typeLabel(p.category)}</span>${(p.version || 1) > 1 || newer ? `<span class="badge">Versão ${p.version || 1}</span>` : ''}${approvalBadge(p.approval_status)}
       <span class="muted small">${staff ? esc(await clientNameFor(p, ev)) + ' · ' : ''}Enviado em ${fullDateTime(p.created_at)}${p.responded_at ? ` · Respondido em ${fullDateTime(p.responded_at)}` : ''}</span>
     </div>
+    ${newer ? `<div class="notice gold version-note"><span>${p.approval_status === 'substituido' ? 'Este documento foi <b>substituído</b>' : 'Existe uma versão mais nova deste documento'}: <b>${esc(newer.name)}</b> (versão ${newer.version}).</span><button type="button" class="btn btn-primary btn-sm" data-open-doc="${newer.id}">Abrir a versão ${newer.version}</button></div>` : ''}
+    ${older ? `<p class="muted small version-note">Esta é a versão ${p.version} e substitui <a href="#" data-open-doc="${older.id}">${esc(older.name)} (versão ${older.version || 1})</a>.</p>` : ''}
     ${p.description ? `<p class="plan-desc">${esc(p.description).replace(/\n/g, '<br>')}</p>` : ''}
     ${viewer}
     <div class="plan-tools">
       ${fileUrl ? `<a class="btn btn-ghost btn-sm" href="${esc(fileUrl)}" target="_blank" rel="noopener">${icon('link')} Abrir em tela cheia</a>` : ''}
       ${staff ? `<button type="button" class="btn btn-ghost btn-sm" id="plan-copy">${icon('link')} Copiar link para o cliente</button>` : ''}
+      ${staff && ctx.myLevel() >= 3 && !newer && p.approval_status !== 'substituido' ? `<button type="button" class="btn btn-gold btn-sm" id="plan-newver">${icon('upload')} Enviar nova versão</button>` : ''}
       ${staff || !canRespond ? `<button type="button" class="btn btn-ghost btn-sm" id="plan-proof">${icon('download')} Baixar comprovante</button>` : ''}
     </div>
     ${canRespond ? `
@@ -102,7 +109,7 @@ export async function openApproval(id, onChange) {
           <button type="button" class="btn btn-gold" data-ans="alteracao">${icon('whatsapp')} Solicitar alteração</button>
           <button type="button" class="btn btn-ghost danger-text" data-ans="recusado">✕ Recusar</button>
         </div>
-      </div>` : (isOwnerClient && lastAnswer ? `<div class="notice ${p.approval_status === 'aprovado' ? 'ok' : ''}">Você ${p.approval_status === 'aprovado' ? 'aprovou' : 'recusou'} este documento em ${fullDateTime(lastAnswer.created_at)}.</div>` : '')}
+      </div>` : (isOwnerClient && lastAnswer && ['aprovado', 'recusado'].includes(p.approval_status) ? `<div class="notice ${p.approval_status === 'aprovado' ? 'ok' : ''}">Você ${p.approval_status === 'aprovado' ? 'aprovou' : 'recusou'} este documento em ${fullDateTime(lastAnswer.created_at)}.</div>` : '')}
     <details class="plan-history" ${staff ? 'open' : ''}>
       <summary>Histórico</summary>
       <ul>${history || '<li class="muted small">Sem registros ainda.</li>'}</ul>
@@ -114,8 +121,69 @@ export async function openApproval(id, onChange) {
   ctx.track('ViewContent', { content_name: typeLabel(p.category), content_category: 'documento-aprovacao' });
 
   $('#plan-copy')?.addEventListener('click', () => copyText(docLink(p.id)));
-  $('#plan-proof')?.addEventListener('click', (e) => downloadProof(p, ev, e.currentTarget));
+  $('#plan-proof')?.addEventListener('click', (e) => downloadProof(p, ev, e.currentTarget, { newer, older }));
+  $('#plan-newver')?.addEventListener('click', () => newVersionModal(p, onChange));
+  $$('[data-open-doc]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); openApproval(b.dataset.openDoc, onChange); }));
   $$('[data-ans]').forEach((b) => b.addEventListener('click', () => answer(p, b.dataset.ans, onChange)));
+}
+
+// ---------------------------------------------------------------------
+// Enviar nova versão (equipe): liga a versão nova à anterior; a anterior em aberto vira "Substituído"
+// ---------------------------------------------------------------------
+const cleanFileName = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-').replace(/-+/g, '-').slice(-120);
+function newVersionModal(p, onChange) {
+  const { sb, esc, openModal, $, closeModal, state, icon } = ctx;
+  const next = (p.version || 1) + 1;
+  const base = String(p.name).replace(/\s*[-–·(]?\s*v(ers[aã]o)?\s*\d+\)?\s*$/i, '').trim();
+  openModal(`
+    <h3>Enviar nova versão</h3>
+    <p>A versão nova fica ligada a <b>${esc(p.name)}</b>.${['aguardando', 'alteracao'].includes(p.approval_status) ? ' A versão atual vai ficar como <b>Substituído</b> e não vai mais aceitar resposta.' : ' A versão atual continua guardada como está, com o histórico dela.'} O cliente responde a versão nova com código e PIN, como sempre.</p>
+    <form id="nv-form">
+      <label>Nome do documento<input type="text" id="nv-name" required maxlength="160" value="${esc(`${base} v${next}`)}"></label>
+      <label>Arquivo da nova versão (de preferência PDF)<input type="file" id="nv-file" required accept=".pdf,image/*"></label>
+      <label>Descrição para o cliente (opcional)<textarea id="nv-desc" rows="3" maxlength="2000" placeholder="Ex.: Ajustamos a verba do Google, como você pediu.">${esc(p.description || '')}</textarea></label>
+      <label class="switch-line"><input type="checkbox" id="nv-notify" checked><span>Avisar o cliente por e-mail, com o link (se ele aceitar e-mails informativos)</span></label>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" id="nv-back">Voltar</button><button type="submit" class="btn btn-primary">${icon('upload')} Enviar versão ${next}</button></div>
+    </form>`);
+  $('#nv-back').addEventListener('click', () => openApproval(p.id, onChange));
+  $('#nv-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    ctx.busy(e.submitter || $('#nv-form button[type=submit]'), async () => {
+      const file = $('#nv-file').files[0];
+      if (!file) { ctx.toast('Escolha o arquivo da nova versão.', 'error'); return; }
+      if (file.size > 50 * 1024 * 1024) { ctx.toast('Arquivo muito grande (máximo 50 MB).', 'error'); return; }
+      const path = `${p.client_id}/${crypto.randomUUID()}-${cleanFileName(file.name)}`;
+      const { error: upErr } = await sb.storage.from('documentos').upload(path, file, { contentType: file.type || undefined, upsert: false });
+      if (upErr) { ctx.toast('Não foi possível enviar o arquivo. Tente de novo.', 'error'); return; }
+      const { data: ins, error: insErr } = await sb.from('documents').insert({
+        client_id: p.client_id, name: $('#nv-name').value.trim() || `${base} v${next}`, storage_path: path, url: null,
+        uploaded_by: state.profile.id, category: p.category, requires_approval: true, approval_status: 'aguardando',
+        description: $('#nv-desc').value.trim() || null, replaces_id: p.id,
+      }).select('id').single();
+      if (insErr) {
+        await sb.storage.from('documentos').remove([path]);
+        ctx.toast(insErr.code === '23505' ? 'Este documento já tem uma versão nova.' : (insErr.message || 'Não foi possível salvar a nova versão.'), 'error');
+        return;
+      }
+      let res;
+      try {
+        res = await ctx.callFunction('aprovacao', { action: 'registrar', document_id: ins.id, notify: $('#nv-notify').checked, siteUrl: ctx.SITE_URL });
+      } catch (err) {
+        await sb.from('documents').delete().eq('id', ins.id);
+        await sb.storage.from('documentos').remove([path]);
+        ctx.toast('Não consegui registrar a nova versão: ' + err.message + ' Tente de novo.', 'error');
+        return;
+      }
+      openModal(`
+        <h3>Versão ${next} enviada! 🎉</h3>
+        <p>${res.emailed ? 'O cliente recebeu um e-mail com o link da versão nova.' : 'Agora mande o link da versão nova para o cliente (por exemplo, no WhatsApp):'}</p>
+        <div class="copy-line"><input type="text" readonly value="${esc(res.link)}" id="nv-link-out"><button type="button" class="btn btn-primary btn-sm" id="nv-link-copy">Copiar</button></div>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Fechar</button><button type="button" class="btn btn-primary" id="nv-open">Ver a versão ${next}</button></div>`);
+      $('#nv-link-copy').addEventListener('click', () => copyText(res.link));
+      $('#nv-open').addEventListener('click', () => openApproval(ins.id, onChange));
+      onChange?.();
+    });
+  });
 }
 
 // ---------------------------------------------------------------------
@@ -383,7 +451,7 @@ async function clientNameFor(p, events = []) {
 }
 
 // Comprovante em PDF: dados do planejamento + histórico com datas, IP e impressão digital
-async function downloadProof(p, events, btn) {
+async function downloadProof(p, events, btn, versions = {}) {
   const { esc } = ctx;
   const original = btn.innerHTML;
   btn.disabled = true; btn.textContent = 'Gerando…';
@@ -396,7 +464,7 @@ async function downloadProof(p, events, btn) {
         document.head.appendChild(s);
       });
     }
-    const label = { enviado: 'Enviado pela True Elo', visualizado: 'Aberto pelo cliente', aprovado: 'APROVADO pelo cliente', alteracao: 'Alteração solicitada pelo cliente', recusado: 'RECUSADO pelo cliente' };
+    const label = { enviado: 'Enviado pela True Elo', visualizado: 'Aberto pelo cliente', aprovado: 'APROVADO pelo cliente', alteracao: 'Alteração solicitada pelo cliente', recusado: 'RECUSADO pelo cliente', substituido: 'Substituído por uma versão nova' };
     holder = document.createElement('div');
     holder.style.cssText = 'position:fixed;left:-10000px;top:0;width:718px;background:#fff;z-index:-1';
     holder.innerHTML = `
@@ -405,6 +473,7 @@ async function downloadProof(p, events, btn) {
         <table class="proof-table">
           <tr><th>Documento</th><td>${esc(p.name)}</td></tr>
           <tr><th>Tipo</th><td>${typeLabel(p.category)}</td></tr>
+          ${(p.version || 1) > 1 || versions.newer ? `<tr><th>Versão</th><td>${p.version || 1}${versions.older ? ` (substitui "${esc(versions.older.name)}", versão ${versions.older.version || 1}, código ${esc(versions.older.id)})` : ''}${versions.newer ? ` · substituída por "${esc(versions.newer.name)}", versão ${versions.newer.version}` : ''}</td></tr>` : ''}
           <tr><th>Cliente</th><td>${esc(await clientNameFor(p, events))}</td></tr>
           <tr><th>Situação</th><td>${PLAN_STATUS[p.approval_status]?.label || ''}</td></tr>
           <tr><th>Enviado em</th><td>${fullDateTime(p.created_at)} (horário de Fortaleza)</td></tr>

@@ -1176,7 +1176,7 @@ async function renderDocuments(el) {
             <h4 title="${esc(d.name)}">${esc(d.name)}</h4>
             <p>Enviado em ${fmtDate(d.created_at)}${isStaff() ? ' · ' + esc(clientName(d.client_id)) : ''}</p>
             ${d.responded_at ? `<p>Respondido em ${fmtDate(d.responded_at)}</p>` : ''}
-            <div class="plan-row-badges"><span class="badge">${esc(typeLabel(d.category))}</span>${d.requires_approval ? approvalBadge(d.approval_status) : ''}</div>
+            <div class="plan-row-badges"><span class="badge">${esc(typeLabel(d.category))}</span>${(d.version || 1) > 1 ? `<span class="badge">Versão ${d.version}</span>` : ''}${d.requires_approval ? approvalBadge(d.approval_status) : ''}</div>
           </div>
         </div>
         <button type="button" class="btn ${d.requires_approval && isClient() && ['aguardando', 'alteracao'].includes(d.approval_status) ? 'btn-gold' : 'btn-primary'} btn-sm" data-i="${i}">${d.requires_approval
@@ -1420,7 +1420,7 @@ async function renderAdminFiles(el, table) {
         <div class="row-main">
           <h4>${esc(isDocs ? x.name : x.title)}</h4>
           <p>Para: ${esc(clientName(x.client_id))} · ${isDocs ? fmtDate(x.created_at) : fmtDay(x.report_date)} · ${x.kind === 'gerado' ? (x.status === 'rascunho' ? 'Rascunho gerado pelo portal' : 'Gerado pelo portal') : x.url ? 'Link' : 'Arquivo'}</p>
-          ${isDocs ? `<div class="plan-row-badges"><span class="badge">${esc(typeLabel(x.category))}</span>${x.requires_approval ? approvalBadge(x.approval_status) : ''}</div>` : ''}
+          ${isDocs ? `<div class="plan-row-badges"><span class="badge">${esc(typeLabel(x.category))}</span>${(x.version || 1) > 1 ? `<span class="badge">Versão ${x.version}</span>` : ''}${x.requires_approval ? approvalBadge(x.approval_status) : ''}</div>` : ''}
         </div>
         <div class="row-actions">
           <button type="button" class="icon-btn cyan" data-open="${i}" title="Abrir" aria-label="Abrir">${icon('link')}</button>
