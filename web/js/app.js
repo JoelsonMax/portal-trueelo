@@ -570,10 +570,12 @@ let bellItems = [];
 let bellTimer = null;
 async function refreshBell() {
   const btns = $$('.bell-btn');
-  const canSee = state.profile && !state.preview && myLevel() >= 2;
+  const isClient = state.profile && !state.preview && myLevel() === 1 && !state.profile.closed_at;
+  const canSee = isClient || (state.profile && !state.preview && myLevel() >= 2);
   btns.forEach((b) => b.classList.toggle('hidden-bell', !canSee));
-  if (!canSee) { bellItems = []; return; }
+  if (!canSee) { bellItems = []; setAppBadge(0); return; }
   if (!bellTimer) bellTimer = setInterval(refreshBell, 5 * 60 * 1000);
+  if (isClient) return refreshClientBell();
   const items = [];
   try {
     if (myLevel() >= 3) {
@@ -619,8 +621,61 @@ async function refreshBell() {
   $$('.bell-count').forEach((c) => { c.textContent = total || ''; c.classList.toggle('hidden', !total); });
   if (!$('#bell-panel').classList.contains('hidden')) renderBellPanel();
 }
+// Sininho do cliente: avisos guardados em client_notifications (novo documento para aprovar e lembrete de 24 horas).
+// O aviso some sozinho quando o cliente responde; o número mostra só os que ele ainda não abriu.
+function setAppBadge(n) {
+  try { if ('setAppBadge' in navigator) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } catch { /* sem suporte */ }
+}
+function timeAgo(iso) {
+  const min = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (min < 1) return 'agora';
+  if (min < 60) return `há ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `há ${h} h`;
+  const d = Math.floor(h / 24);
+  return d === 1 ? 'ontem' : `há ${d} dias`;
+}
+async function refreshClientBell() {
+  let rows = [];
+  try {
+    const { data, error } = await sb.from('client_notifications').select('id, kind, document_id, title, body, created_at, read_at')
+      .is('resolved_at', null).order('created_at', { ascending: false }).limit(30);
+    if (error) throw error;
+    rows = data || [];
+  } catch (e) { console.warn('sininho', e); }
+  // Um documento com lembrete mostra só o lembrete (mais recente), para não repetir
+  const withReminder = new Set(rows.filter((r) => r.kind === 'lembrete_aprovacao').map((r) => r.document_id));
+  const shown = rows.filter((r) => !(r.kind === 'documento_aprovacao' && withReminder.has(r.document_id)));
+  bellItems = shown.map((r) => ({
+    ids: rows.filter((x) => x.document_id === r.document_id).map((x) => x.id),
+    unread: rows.some((x) => x.document_id === r.document_id && !x.read_at),
+    icon: r.kind === 'lembrete_aprovacao' ? 'clock' : 'plan',
+    title: r.title,
+    text: `${r.body || ''} · ${timeAgo(r.created_at)}`,
+    docId: r.document_id,
+    reminder: r.kind === 'lembrete_aprovacao',
+  }));
+  const unread = bellItems.filter((it) => it.unread).length;
+  $$('.bell-count').forEach((c) => { c.textContent = unread || ''; c.classList.toggle('hidden', !unread); });
+  setAppBadge(unread);
+  if (!$('#bell-panel').classList.contains('hidden')) renderBellPanel();
+}
 function renderBellPanel() {
   const panel = $('#bell-panel');
+  if (myLevel() === 1) {
+    panel.innerHTML = `<h3>Notificações</h3>` + (bellItems.length
+      ? bellItems.map((it, i) => `<button type="button" class="bell-item${it.unread ? ' unread' : ''}${it.reminder ? ' reminder' : ''}" data-bell="${i}">${icon(it.icon)}<div><strong>${esc(it.title)}</strong><span>${esc(it.text)}</span></div></button>`).join('')
+      : '<p class="muted small" style="margin:0">Nenhum aviso por enquanto.</p>');
+    $$('[data-bell]', panel).forEach((b) => b.addEventListener('click', async () => {
+      const it = bellItems[Number(b.dataset.bell)];
+      panel.classList.add('hidden');
+      $('.app').classList.remove('menu-open');
+      if (it.unread) { try { await sb.rpc('notifications_mark_read', { ids: it.ids }); } catch { /* segue */ } }
+      if (it.docId) { state.pendingPlan = it.docId; go('documentos'); }
+      refreshBell();
+    }));
+    return;
+  }
   panel.innerHTML = `<h3>Notificações</h3>` + (bellItems.length
     ? bellItems.map((it, i) => `<button type="button" class="bell-item" data-bell="${i}">${icon(it.icon)}<div><strong>${esc(it.title)}</strong><span>${esc(it.text)}</span></div></button>`).join('')
     : '<p class="muted small" style="margin:0">Nada pendente por aqui. 👍</p>');
@@ -2077,6 +2132,7 @@ setupMarketing({
 setupApproval({
   sb, state, SITE_URL, $, $$, esc, toast, icon, busy, openModal, closeModal, confirmModal, loadClients, clientName,
   clientSelect, isStaff, isClient, myLevel, emptyCard, withName, fmtDate, callFunction, go, track, whatsappLink, loadingCard,
+  refreshBell,
 });
 setupPrivacy({
   sb, state, SITE_URL, $, $$, esc, toast, icon, busy, openModal, closeModal, confirmModal, loadClients, clientName,

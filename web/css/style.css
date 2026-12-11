@@ -669,3 +669,7 @@ p.version-note { display: block; }
 .plan-viewer.pdf .pdf-page:last-of-type { margin-bottom: 0; }
 .plan-viewer.pdf .pdf-status { color: #3a4157; text-align: center; padding: 48px 16px; font-size: .95rem; line-height: 1.5; }
 @media (max-width: 820px) { .plan-viewer.pdf { max-height: 64vh; } }
+
+/* Sininho do cliente */
+.bell-item.unread strong::after { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #389cb6; margin-left: 8px; vertical-align: middle; }
+.bell-item.reminder svg { color: #c0904d; }

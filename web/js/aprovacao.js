@@ -116,7 +116,11 @@ export async function openApproval(id, onChange) {
     </details>`);
   $('#modal-card').classList.add('modal-wide');
 
-  if (isOwnerClient) ctx.callFunction('aprovacao', { action: 'ver', document_id: p.id }).catch(() => {});
+  if (isOwnerClient) {
+    ctx.callFunction('aprovacao', { action: 'ver', document_id: p.id }).catch(() => {});
+    // abriu o documento: os avisos dele no sininho ficam como lidos
+    ctx.sb.rpc('notifications_mark_read', { p_document: p.id }).then(() => ctx.refreshBell?.()).catch(() => {});
+  }
   ctx.track('ViewContent', { content_name: typeLabel(p.category), content_category: 'documento-aprovacao' });
 
   $('#plan-copy')?.addEventListener('click', () => copyText(docLink(p.id)));

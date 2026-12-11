@@ -17,6 +17,8 @@
 //  seguranca  {}                                  cliente: situação do PIN e das digitais
 //  pin_codigo {} / pin_definir { code, new_pin }  cliente: criar ou trocar o PIN (com código por e-mail)
 //  digital_iniciar {} / digital_cadastrar {...} / digital_remover { passkey_id, pin }
+//  lembretes  {}                                  agendador (x-cron-secret), de hora em hora: documento sem resposta
+//                                                 há 24 horas → aviso no sininho do cliente + e-mail (uma vez só)
 //
 // O histórico (plan_events, security_events) só é gravado por esta função e não pode ser alterado nem apagado.
 
@@ -24,7 +26,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const json = (body: unknown, status = 200) =>
@@ -114,6 +116,50 @@ async function importPasskey(spkiB64: string, alg: number) {
   throw new Error("Tipo de chave não suportado neste aparelho");
 }
 
+// Lembrete: documento enviado há mais de 24 horas e ainda sem resposta do cliente.
+// Cria o aviso "lembrete_aprovacao" no sininho e manda um e-mail (uma vez por documento).
+async function sendReminders(admin: any) {
+  const site = Deno.env.get("SITE_URL") || DEFAULT_SITE;
+  const limit = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const { data: due, error } = await admin.from("client_notifications")
+    .select("id, user_id, document_id, created_at, email_reminder")
+    .eq("kind", "documento_aprovacao").is("resolved_at", null).lte("created_at", limit).limit(200);
+  if (error) throw error;
+  const out = { verificados: due?.length ?? 0, lembretes: 0, emails: 0 };
+  for (const n of due ?? []) {
+    const { data: doc } = await admin.from("documents").select("id, name, category, client_id, approval_status, requires_approval")
+      .eq("id", n.document_id).maybeSingle();
+    if (!doc || !doc.requires_approval || doc.approval_status !== "aguardando") continue;
+    const { data: client } = await admin.from("profiles").select("name, email, email_updates, closed_at").eq("id", doc.client_id).maybeSingle();
+    if (!client || client.closed_at) continue;
+    const hours = Math.floor((Date.now() - new Date(n.created_at).getTime()) / 3600_000);
+    const kind = TYPE[doc.category] ?? "documento";
+    const { data: created, error: insErr } = await admin.from("client_notifications").insert({
+      user_id: doc.client_id, kind: "lembrete_aprovacao", document_id: doc.id,
+      title: "Lembrete: documento ainda aguardando sua aprovação",
+      body: `${doc.name} · enviado há ${hours >= 48 ? Math.floor(hours / 24) + " dias" : "mais de 24 horas"}`,
+      email_reminder: n.email_reminder,
+    }).select("id").maybeSingle();
+    if (insErr || !created) continue;          // já existe lembrete para este documento
+    out.lembretes++;
+    if (!n.email_reminder || client.email_updates === false) continue;
+    const { data: authUser } = await admin.auth.admin.getUserById(doc.client_id);
+    const email = String(authUser?.user?.email ?? client.email ?? "").toLowerCase();
+    if (!email) continue;
+    const link = `${site}#documento/${doc.id}`;
+    const ok = await sendEmail({ email, name: client.name },
+      `${client.name}, seu ${kind} "${doc.name}" ainda aguarda sua aprovação`,
+      layout(`Olá, ${esc(client.name)}! Seu ${esc(kind)} ainda aguarda sua resposta`,
+        `<p style="line-height:1.6;color:#cdd3e3">Já se passaram mais de 24 horas desde que a True Elo enviou o ${esc(kind)} <strong>${esc(doc.name)}</strong>, e ele ainda está aguardando a sua resposta.</p>
+         <p style="line-height:1.6;color:#cdd3e3">Abra no portal, leia com calma e escolha <strong>Aprovar</strong>, <strong>Solicitar alteração</strong> ou <strong>Recusar</strong>. Se tiver alguma dúvida, é só falar com a gente.</p>
+         ${button(link, "Ver e responder")}
+         <p style="margin:0;line-height:1.6">Um abraço,<br><strong>Equipe True Elo</strong></p>`, site,
+        `<br><a href="${esc(site)}#emails" style="color:#9aa3bd">Não quer mais receber e-mails informativos? Clique aqui.</a>`));
+    if (ok) { out.emails++; await admin.from("client_notifications").update({ emailed_at: new Date().toISOString() }).eq("id", created.id); }
+  }
+  return out;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return fail("Método não permitido", 405);
@@ -122,6 +168,15 @@ Deno.serve(async (req) => {
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+    // ---------- agendador: lembrete de 24 horas ----------
+    if (req.headers.get("x-cron-secret") !== null) {
+      const { data: secret } = await admin.from("integration_secrets").select("value").eq("key", "cron_secret").maybeSingle();
+      if (!secret?.value || req.headers.get("x-cron-secret") !== secret.value) return fail("Acesso negado", 403);
+      const b = await req.json().catch(() => ({}));
+      if (b.action !== "lembretes") return fail("Ação inválida");
+      return json(await sendReminders(admin));
+    }
+
     const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
     const { data: authData } = await admin.auth.getUser(jwt);
     if (!authData?.user) return fail("Sessão expirada. Entre de novo no portal.", 401);
