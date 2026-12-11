@@ -65,8 +65,7 @@ export async function openApproval(id, onChange) {
   const isPdf = ext === 'pdf';
   const isImg = ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
   const viewer = !fileUrl ? '<div class="notice gold">Não foi possível carregar o arquivo. Tente de novo.</div>'
-    : isPdf ? `<div class="plan-viewer"><iframe src="${esc(fileUrl)}#view=FitH" title="${esc(p.name)}"></iframe></div>
-               <p class="muted small plan-viewer-hint">Se o documento não aparecer acima (alguns celulares não mostram PDF dentro da página), toque em <b>Abrir em tela cheia</b>.</p>`
+    : isPdf ? `<div class="plan-viewer pdf" id="pdf-view" aria-label="${esc(p.name)}"><div class="pdf-status">Carregando o documento…</div></div>`
     : isImg ? `<div class="plan-viewer img"><img src="${esc(fileUrl)}" alt="${esc(p.name)}"></div>`
     : `<div class="notice">Este arquivo não pode ser mostrado aqui. Toque em <b>Abrir em tela cheia</b> para ler.</div>`;
 
@@ -122,9 +121,68 @@ export async function openApproval(id, onChange) {
 
   $('#plan-copy')?.addEventListener('click', () => copyText(docLink(p.id)));
   $('#plan-proof')?.addEventListener('click', (e) => downloadProof(p, ev, e.currentTarget, { newer, older }));
+  if (isPdf && fileUrl) renderPdf($('#pdf-view'), fileUrl);
   $('#plan-newver')?.addEventListener('click', () => newVersionModal(p, onChange));
   $$('[data-open-doc]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); openApproval(b.dataset.openDoc, onChange); }));
   $$('[data-ans]').forEach((b) => b.addEventListener('click', () => answer(p, b.dataset.ans, onChange)));
+}
+
+// ---------------------------------------------------------------------
+// Leitor de PDF próprio (PDF.js): o Chrome do Android e o app não mostram PDF
+// dentro da página, então as páginas são desenhadas aqui, uma embaixo da outra.
+// ---------------------------------------------------------------------
+let pdfjsLib = null;
+export async function renderPdf(box, url) {
+  if (!box) return;
+  const status = (html) => { box.innerHTML = `<div class="pdf-status">${html}</div>`; };
+  try {
+    if (!pdfjsLib) {
+      pdfjsLib = await import('./vendor/pdfjs/pdf.min.mjs');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+    }
+    const doc = await pdfjsLib.getDocument({ url, isEvalSupported: false }).promise;
+    if (!box.isConnected) return;
+    box.innerHTML = '';
+    const MAX = 80;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (let i = 1; i <= Math.min(doc.numPages, MAX); i++) {
+      if (!box.isConnected) return;               // a janela foi fechada
+      const page = await doc.getPage(i);
+      const base = page.getViewport({ scale: 1 });
+      const width = Math.max(280, box.clientWidth - 16);
+      const viewport = page.getViewport({ scale: (width / base.width) * dpr });
+      const canvas = document.createElement('canvas');
+      canvas.className = 'pdf-page';
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      canvas.setAttribute('aria-label', `Página ${i} de ${doc.numPages}`);
+      box.appendChild(canvas);
+      await page.render({ canvas, viewport }).promise;
+    }
+    if (doc.numPages > MAX) {
+      box.insertAdjacentHTML('beforeend', `<div class="pdf-status">Mostrando as primeiras ${MAX} de ${doc.numPages} páginas. Para ver todas, toque em <b>Abrir em tela cheia</b>.</div>`);
+    }
+  } catch (err) {
+    console.error(err);
+    if (box.isConnected) status('Não foi possível mostrar o documento aqui. Toque em <b>Abrir em tela cheia</b> para ler.');
+  }
+}
+
+// Ver um PDF comum (sem autorização) dentro do portal
+export function openPdfViewer(title, url, downloadName) {
+  const { openModal, esc, $, icon } = ctx;
+  openModal(`
+    <div class="report-modal-actions">
+      <h3 style="margin:0;flex:1">${esc(title)}</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Fechar">✕</button>
+    </div>
+    <div class="plan-viewer pdf" id="pdf-view-simple"><div class="pdf-status">Carregando o documento…</div></div>
+    <div class="plan-tools">
+      <a class="btn btn-ghost btn-sm" href="${esc(url)}" target="_blank" rel="noopener">${icon('link')} Abrir em tela cheia</a>
+      <a class="btn btn-ghost btn-sm" href="${esc(url)}" download="${esc(downloadName || title)}">${icon('download')} Baixar</a>
+    </div>`);
+  $('#modal-card').classList.add('modal-wide');
+  renderPdf($('#pdf-view-simple'), url);
 }
 
 // ---------------------------------------------------------------------

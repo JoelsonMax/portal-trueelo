@@ -1,6 +1,6 @@
 // Service worker mínimo: permite instalar o portal como aplicativo.
 // Não guarda dados dos clientes em cache — tudo vem sempre do servidor.
-const SHELL = 'trueelo-shell-v25';
+const SHELL = 'trueelo-shell-v26';
 const ASSETS = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/config.js', 'js/marketing.js', 'js/saldo.js', 'js/tracking.js', 'js/aprovacao.js', 'js/privacidade.js', 'assets/logo-simbolo.png'];
 
 self.addEventListener('install', (e) => {

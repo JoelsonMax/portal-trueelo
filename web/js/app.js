@@ -8,7 +8,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY, WHATSAPP_NUMBER } from './config.js';
 import { setupMarketing, renderPerformance, renderMonthlyReport, renderClientAccounts, renderIntegrations, showGeneratedReport } from './marketing.js';
 import { setupSaldo, renderBalanceCard, balancePrefsCard, bindBalancePrefs } from './saldo.js';
 import { setupPrivacy, renderPrivacyCard, renderPrivacyAdmin, closeClientAccount, logAccess } from './privacidade.js';
-import { setupApproval, openApproval, approvalBadge, typeLabel, DOC_TYPES, APPROVAL_DEFAULT, PLAN_STATUS, dayISO, renderSecurityCard } from './aprovacao.js';
+import { setupApproval, openApproval, openPdfViewer, approvalBadge, typeLabel, DOC_TYPES, APPROVAL_DEFAULT, PLAN_STATUS, dayISO, renderSecurityCard } from './aprovacao.js';
 import { initTracking, track, openCookiePreferences, consentStatus, setTrackingPaused } from './tracking.js';
 
 // Lê o endereço ANTES do Supabase limpar, para saber se a pessoa chegou
@@ -976,6 +976,12 @@ async function openItem(item) {
   track('ViewContent', { content_name: item.name || item.title || 'Documento' });
   if (item.url) { window.open(item.url, '_blank', 'noopener'); return; }
   if (!item.storage_path) { toast('Este item não tem arquivo para abrir.', 'error'); return; }
+  if (/\.pdf$/i.test(item.storage_path)) {
+    const { data: s, error: e } = await sb.storage.from('documentos').createSignedUrl(item.storage_path, 3600);
+    if (e || !s?.signedUrl) { toast('Não foi possível abrir o arquivo. Tente novamente.', 'error'); return; }
+    openPdfViewer(item.name || item.title || 'Documento', s.signedUrl, (item.name || item.title || 'documento') + '.pdf');
+    return;
+  }
   const win = window.open('', '_blank');
   const { data, error } = await sb.storage.from('documentos').createSignedUrl(item.storage_path, 300);
   if (error || !data?.signedUrl) {
@@ -1194,7 +1200,7 @@ async function renderDocuments(el) {
         </div>
         <button type="button" class="btn ${d.requires_approval && isClient() && ['aguardando', 'alteracao'].includes(d.approval_status) ? 'btn-gold' : 'btn-primary'} btn-sm" data-i="${i}">${d.requires_approval
           ? (isClient() && ['aguardando', 'alteracao'].includes(d.approval_status) ? `${icon('plan')} Ver e responder` : `${icon('plan')} Abrir`)
-          : `${icon(d.url ? 'link' : 'download')} ${d.url ? 'Abrir' : 'Baixar'}`}</button>
+          : `${icon(d.url || /\.pdf$/i.test(d.storage_path || '') ? 'link' : 'download')} ${d.url || /\.pdf$/i.test(d.storage_path || '') ? 'Abrir' : 'Baixar'}`}</button>
       </div>`).join('');
     $$('[data-i]', box).forEach((b) => b.addEventListener('click', () => openItem(list[+b.dataset.i])));
   }
