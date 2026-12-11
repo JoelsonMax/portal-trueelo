@@ -673,3 +673,6 @@ p.version-note { display: block; }
 /* Sininho do cliente */
 .bell-item.unread strong::after { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #389cb6; margin-left: 8px; vertical-align: middle; }
 .bell-item.reminder svg { color: #c0904d; }
+
+.switch-row.sub-pref { margin-top: 12px; padding-left: 14px; border-left: 2px solid var(--border); }
+.switch-row.sub-pref span[hidden] { display: none; }

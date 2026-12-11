@@ -130,7 +130,7 @@ async function sendReminders(admin: any) {
     const { data: doc } = await admin.from("documents").select("id, name, category, client_id, approval_status, requires_approval")
       .eq("id", n.document_id).maybeSingle();
     if (!doc || !doc.requires_approval || doc.approval_status !== "aguardando") continue;
-    const { data: client } = await admin.from("profiles").select("name, email, email_updates, closed_at").eq("id", doc.client_id).maybeSingle();
+    const { data: client } = await admin.from("profiles").select("name, email, email_updates, approval_reminder_email, closed_at").eq("id", doc.client_id).maybeSingle();
     if (!client || client.closed_at) continue;
     const hours = Math.floor((Date.now() - new Date(n.created_at).getTime()) / 3600_000);
     const kind = TYPE[doc.category] ?? "documento";
@@ -142,7 +142,7 @@ async function sendReminders(admin: any) {
     }).select("id").maybeSingle();
     if (insErr || !created) continue;          // já existe lembrete para este documento
     out.lembretes++;
-    if (!n.email_reminder || client.email_updates === false) continue;
+    if (!n.email_reminder || client.email_updates === false || client.approval_reminder_email === false) continue;
     const { data: authUser } = await admin.auth.admin.getUserById(doc.client_id);
     const email = String(authUser?.user?.email ?? client.email ?? "").toLowerCase();
     if (!email) continue;
@@ -154,7 +154,7 @@ async function sendReminders(admin: any) {
          <p style="line-height:1.6;color:#cdd3e3">Abra no portal, leia com calma e escolha <strong>Aprovar</strong>, <strong>Solicitar alteração</strong> ou <strong>Recusar</strong>. Se tiver alguma dúvida, é só falar com a gente.</p>
          ${button(link, "Ver e responder")}
          <p style="margin:0;line-height:1.6">Um abraço,<br><strong>Equipe True Elo</strong></p>`, site,
-        `<br><a href="${esc(site)}#emails" style="color:#9aa3bd">Não quer mais receber e-mails informativos? Clique aqui.</a>`));
+        `<br><a href="${esc(site)}#emails" style="color:#9aa3bd">Não quer receber este lembrete por e-mail? Desligue em Minha conta → Preferências de e-mail.</a>`));
     if (ok) { out.emails++; await admin.from("client_notifications").update({ emailed_at: new Date().toISOString() }).eq("id", created.id); }
   }
   return out;

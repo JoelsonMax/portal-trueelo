@@ -332,7 +332,7 @@ function showPasswordScreen(mode) {
 async function enterApp() {
   const { data: profile, error } = await sb
     .from('profiles')
-    .select('id, name, email, phone, role, created_at, last_login, email_updates, balance_alert, balance_reminder')
+    .select('id, name, email, phone, role, created_at, last_login, email_updates, approval_reminder_email, balance_alert, balance_reminder')
     .eq('id', state.session.user.id)
     .single();
 
@@ -747,6 +747,14 @@ function renderAccount(el) {
           </span>
           <input type="checkbox" id="pref-email-updates" class="switch" ${p.email_updates !== false ? 'checked' : ''}>
         </label>
+        ${isClient() ? `<label class="switch-row sub-pref" id="row-approval-reminder">
+          <span>
+            <strong>Lembrete de documento para aprovar</strong>
+            <span class="muted small">Um e-mail único, quando um documento que a True Elo enviou para você aprovar fica 24 horas sem resposta. Desligando, o lembrete continua aparecendo só no sininho do portal.</span>
+            <span class="muted small" id="hint-approval-reminder"${p.email_updates !== false ? ' hidden' : ''}>Para receber, ligue também "Receber e-mails informativos".</span>
+          </span>
+          <input type="checkbox" id="pref-approval-reminder" class="switch" ${p.approval_reminder_email !== false ? 'checked' : ''} ${p.email_updates === false ? 'disabled' : ''}>
+        </label>` : ''}
         <p class="muted small" style="margin:12px 0 0">E-mails de segurança e de acesso, como convite, redefinição de senha e avisos de alteração na conta, continuam chegando sempre, para proteger sua conta.</p>
         ${consentStatus() !== null || Object.values(state.integrations || {}).some(Boolean) ? `<button type="button" class="btn-link" id="btn-cookies" style="padding:0;margin-top:12px">Preferências de cookies</button>` : ''}
       </div>
@@ -766,7 +774,20 @@ function renderAccount(el) {
     e.target.disabled = false;
     if (error) { e.target.checked = !enabled; toast('Não foi possível salvar sua preferência.', 'error'); return; }
     state.profile.email_updates = enabled;
+    const rem = $('#pref-approval-reminder', el);
+    if (rem) { rem.disabled = !enabled; $('#hint-approval-reminder', el).hidden = enabled; }
     toast(enabled ? 'Pronto! Você voltará a receber os e-mails informativos.' : 'Pronto! Você não receberá mais e-mails informativos.');
+  });
+
+  $('#pref-approval-reminder', el)?.addEventListener('change', async (e) => {
+    const enabled = e.target.checked;
+    if (previewBlocked()) { e.target.checked = !enabled; return; }
+    e.target.disabled = true;
+    const { error } = await sb.rpc('set_approval_reminder_email', { enabled });
+    e.target.disabled = false;
+    if (error) { e.target.checked = !enabled; toast('Não foi possível salvar sua preferência.', 'error'); return; }
+    state.profile.approval_reminder_email = enabled;
+    toast(enabled ? 'Pronto! Você voltará a receber o lembrete por e-mail.' : 'Pronto! O lembrete de 24 horas não vai mais por e-mail; ele continua no sininho do portal.');
   });
 
   if (location.hash.includes('emails')) {
