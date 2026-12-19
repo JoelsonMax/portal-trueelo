@@ -676,3 +676,10 @@ p.version-note { display: block; }
 
 .switch-row.sub-pref { margin-top: 12px; padding-left: 14px; border-left: 2px solid var(--border); }
 .switch-row.sub-pref span[hidden] { display: none; }
+
+/* Modo apresentação do Desempenho (Administrador e Proprietário) */
+.mask-toggle { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--border); background: rgba(255,255,255,.04); color: #cdd3e3; opacity: .55; cursor: pointer; transition: opacity .2s, background .2s; flex: none; }
+.mask-toggle:hover, .mask-toggle:focus-visible { opacity: 1; background: rgba(255,255,255,.08); }
+.mask-toggle[aria-pressed="true"] { opacity: .9; color: var(--gold-bright); border-color: rgba(224,170,98,.45); }
+.mask-toggle svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.perf-masked .kpi strong, .perf-masked .kpi-change, .perf-masked .mask-num, .perf-masked .data-table td:not(:first-child) { filter: blur(9px); user-select: none; pointer-events: none; }

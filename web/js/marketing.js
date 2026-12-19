@@ -73,6 +73,16 @@ async function drawChart(canvas, config) {
 }
 const shortDay = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
 
+// Modo apresentação (só Administrador e Proprietário): esconde os números do Desempenho
+// (quadros, tabela por canal e eixo Y dos gráficos). As datas e o desenho do gráfico continuam visíveis.
+// Vale só neste navegador, até fechar a aba (sessionStorage); não muda nada para o cliente.
+const MASK_KEY = 'te-ocultar-desempenho';
+const isMasked = () => { try { return sessionStorage.getItem(MASK_KEY) === '1'; } catch { return false; } };
+const setMasked = (v) => { try { v ? sessionStorage.setItem(MASK_KEY, '1') : sessionStorage.removeItem(MASK_KEY); } catch { /* sem armazenamento */ } };
+const HIDDEN = '•••';
+const maskTick = (fmt) => (v) => (isMasked() ? HIDDEN : fmt(v));
+const maskTooltip = { filter: () => !isMasked() };
+
 // ---------------------------------------------------------------------
 // Relatório gerado: o mesmo desenho na prévia, no portal do cliente e no PDF
 // ---------------------------------------------------------------------
@@ -496,9 +506,11 @@ function periodRange(id) {
 
 export async function renderPerformance(el) {
   const { $, esc, isStaff, loadClients, clientSelect, sb, state } = ctx;
+  const canMask = !state.preview && ctx.myLevel() >= 5;
   el.innerHTML = `
     <div class="page-head">
       <div><h1>Desempenho</h1><p class="muted">${esc(isStaff() ? 'Resultados das campanhas dos clientes.' : ctx.withName('Acompanhe os resultados das suas campanhas.'))}</p></div>
+      ${canMask ? `<button type="button" class="mask-toggle" id="perf-mask" aria-pressed="false"></button>` : ''}
     </div>
     <div class="toolbar">
       <span id="perf-client-wrap"></span>
@@ -516,6 +528,22 @@ export async function renderPerformance(el) {
     $('#perf-client', el).addEventListener('change', (e) => { clientId = e.target.value; draw(); });
   }
   $('#perf-period', el).addEventListener('change', draw);
+  const applyMask = () => {
+    const on = canMask && isMasked();
+    el.classList.toggle('perf-masked', on);
+    const b = $('#perf-mask', el);
+    if (b) {
+      b.innerHTML = ctx.icon(on ? 'eyeOff' : 'eye');
+      b.setAttribute('aria-pressed', String(on));
+      b.title = on ? 'Mostrar os números' : 'Ocultar os números (para apresentar o portal)';
+      b.setAttribute('aria-label', b.title);
+    }
+    ['perf-chart', 'perf-ga'].forEach((id) => charts.get(id)?.update('none'));
+  };
+  if (canMask) {
+    $('#perf-mask', el).addEventListener('click', () => { setMasked(!isMasked()); applyMask(); });
+  } else if (isMasked()) setMasked(false);
+  applyMask();
   draw();
 
   async function draw() {
@@ -563,7 +591,7 @@ export async function renderPerformance(el) {
         ${kpi('Impressões', int(t.impressions), change(t.impressions, p.impressions))}
         ${kpi('Taxa de cliques (CTR)', dec(t.ctr) + '%', change(t.ctr, p.ctr))}
         ${t.reach ? kpi('Alcance (Meta)', int(t.reach), change(t.reach, p.reach), 'Pessoas diferentes que viram') : ''}
-        ${t.conversion_value ? kpi('Valor em vendas', brl(t.conversion_value), change(t.conversion_value, p.conversion_value), `Retorno: ${dec(t.roas)}x o investido`) : ''}
+        ${t.conversion_value ? kpi('Valor em vendas', brl(t.conversion_value), change(t.conversion_value, p.conversion_value), `<span class="mask-num">Retorno: ${dec(t.roas)}x o investido</span>`) : ''}
       </div>` : ''}
       ${gaCur.length ? `<div class="kpi-grid" style="margin-top:14px">
         ${kpi('Visitas ao site', int(g.sessions), change(g.sessions, gp.sessions))}
@@ -590,14 +618,14 @@ export async function renderPerformance(el) {
       },
       options: {
         responsive: true, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { labels: { boxWidth: 12 } } },
-        scales: { y: { beginAtZero: true, ticks: { callback: (v) => 'R$ ' + v } }, y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false } } },
+        plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: maskTooltip },
+        scales: { y: { beginAtZero: true, ticks: { callback: maskTick((v) => 'R$ ' + v) } }, y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, ticks: { callback: maskTick((v) => v) } } },
       },
     });
     if (gaCur.length) drawChart(document.getElementById('perf-ga'), {
       type: 'line',
       data: { labels: daily.map((d) => shortDay(d.day)), datasets: [{ label: 'Visitas', data: daily.map((d) => d.sessions), borderColor: '#4fc3df', backgroundColor: 'rgba(79,195,223,.15)', fill: true, tension: .35, pointRadius: 0 }] },
-      options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } },
+      options: { responsive: true, plugins: { legend: { display: false }, tooltip: maskTooltip }, scales: { y: { beginAtZero: true, ticks: { callback: maskTick((v) => v) } } } },
     });
   }
 }
